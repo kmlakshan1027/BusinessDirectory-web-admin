@@ -1,21 +1,70 @@
 // pages/UpdateBusinessRequest.js
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, deleteDoc, doc, query, where, updateDoc, orderBy, addDoc } from 'firebase/firestore';
-import { db } from '../../configs/FirebaseConfigs';
+import { ref, deleteObject } from 'firebase/storage';
+import { db, storage } from '../../configs/FirebaseConfigs';
 import { colors } from '../../utils/colors';
+import ImageUpload from '../../components/ImageUpload';
+import AlertNotification from '../../components/AlertNotification';
+
+// Sri Lankan districts list
+const DISTRICTS = [
+  'Colombo','Gampaha','Kalutara','Kandy','Matale','Nuwara Eliya','Galle','Matara','Hambantota','Jaffna','Kilinochchi','Mannar',
+  'Vavuniya','Mullaitivu','Trincomalee','Batticaloa','Ampara','Kurunegala','Puttalam','Anuradhapura','Polonnaruwa','Badulla',
+  'Monaragala','Ratnapura','Kegalle'
+];
 
 const UpdateBusinessRequest = () => {
   const [updateRequests, setUpdateRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [processingIds, setProcessingIds] = useState(new Set());
   const [expandedRequests, setExpandedRequests] = useState(new Set());
+  const [editingRequest, setEditingRequest] = useState(null);
+  const [editData, setEditData] = useState({});
+  const [adminImages, setAdminImages] = useState({}); // For image update requests
 
   // Data for dropdowns
   const [categories, setCategories] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [districts, setDistricts] = useState([]);
+  const [districts, setDistricts] = useState(DISTRICTS);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
+  const [locationsLoading, setLocationsLoading] = useState(true);
 
-  // Field mappings for dropdown and database fields
+  // Alert state
+  const [alert, setAlert] = useState({
+    isVisible: false,
+    type: 'success',
+    title: '',
+    message: '',
+    duration: 5000
+  });
+
+  // Alert functions
+  const showAlert = (type, title, message, duration = 5000) => {
+    setAlert({
+      isVisible: true,
+      type,
+      title,
+      message,
+      duration
+    });
+  };
+
+  const closeAlert = () => {
+    setAlert(prev => ({ ...prev, isVisible: false }));
+  };
+
+  const daysOfWeek = [
+    { key: 'sunday', label: 'Sunday' },
+    { key: 'monday', label: 'Monday' },
+    { key: 'tuesday', label: 'Tuesday' },
+    { key: 'wednesday', label: 'Wednesday' },
+    { key: 'thursday', label: 'Thursday' },
+    { key: 'friday', label: 'Friday' },
+    { key: 'saturday', label: 'Saturday' }
+  ];
+
+  // Field mappings for database fields
   const fieldMappings = {
     'Business Name': 'name',
     'About/Description': 'about',
@@ -30,18 +79,8 @@ const UpdateBusinessRequest = () => {
     'Website': 'website',
     'Location URL': 'locationUrl',
     'Operating Hours': 'operatingTimes',
-    'Other': 'other'
+    'Business Images': 'imageUrl'
   };
-
-  const daysOfWeek = [
-    { key: 'sunday', label: 'Sunday' },
-    { key: 'monday', label: 'Monday' },
-    { key: 'tuesday', label: 'Tuesday' },
-    { key: 'wednesday', label: 'Wednesday' },
-    { key: 'thursday', label: 'Thursday' },
-    { key: 'friday', label: 'Friday' },
-    { key: 'saturday', label: 'Saturday' }
-  ];
 
   useEffect(() => {
     fetchUpdateRequests();
@@ -51,6 +90,7 @@ const UpdateBusinessRequest = () => {
   const fetchCategoriesAndLocations = async () => {
     try {
       // Fetch categories
+      setCategoriesLoading(true);
       const categoryCollection = collection(db, 'Category');
       const categorySnapshot = await getDocs(categoryCollection);
       const categoryList = categorySnapshot.docs.map(doc => ({
@@ -58,19 +98,16 @@ const UpdateBusinessRequest = () => {
         name: doc.data().name
       }));
       setCategories(categoryList);
+      setCategoriesLoading(false);
 
-      // Fetch locations and districts
+      // Fetch locations
+      setLocationsLoading(true);
       const locationsCollection = collection(db, 'Locations');
       const locationsSnapshot = await getDocs(locationsCollection);
       
       const allLocations = new Set();
-      const allDistricts = new Set();
       
       locationsSnapshot.docs.forEach(doc => {
-        // District names are document IDs
-        allDistricts.add(doc.id);
-        
-        // Location names are in the document data
         const data = doc.data();
         Object.keys(data).forEach(key => {
           if (key.startsWith('name') && data[key]) {
@@ -80,27 +117,28 @@ const UpdateBusinessRequest = () => {
       });
       
       setLocations(Array.from(allLocations).sort());
-      setDistricts(Array.from(allDistricts).sort());
+      setLocationsLoading(false);
     } catch (error) {
       console.error('Error fetching categories and locations:', error);
+      showAlert('error', 'Loading Error', 'Error loading categories and locations.');
     }
   };
 
   const fetchUpdateRequests = async () => {
     try {
       setLoading(true);
-      const updateCollection = collection(db, 'Temporary_Update_Business');
+      const updateCollection = collection(db, 'Temporary-Update-Requests');
       const q = query(updateCollection, orderBy('requestedAt', 'desc'));
       const updateSnapshot = await getDocs(q);
       
-      const updateRequests = updateSnapshot.docs.map(doc => ({
+      const updateRequestsData = updateSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       }));
 
       // Fetch corresponding business data for each request
       const requestsWithBusinessData = await Promise.all(
-        updateRequests.map(async (request) => {
+        updateRequestsData.map(async (request) => {
           try {
             const businessCollection = collection(db, 'BusinessList');
             const businessQuery = query(businessCollection, where('business_ID', '==', request.businessId));
@@ -111,7 +149,7 @@ const UpdateBusinessRequest = () => {
               return {
                 ...request,
                 businessData: {
-                  id: businessSnapshot.docs[0].id,
+                  docId: businessSnapshot.docs[0].id,
                   ...businessData
                 },
                 businessExists: true
@@ -135,105 +173,24 @@ const UpdateBusinessRequest = () => {
       setUpdateRequests(requestsWithBusinessData);
     } catch (error) {
       console.error('Error fetching update requests:', error);
-      alert('Error loading update requests');
+      showAlert('error', 'Loading Error', 'Error loading update requests. Please refresh the page.');
     } finally {
       setLoading(false);
     }
   };
 
-  const validateAdminInput = (fieldToUpdate, adminData) => {
-    if (!fieldToUpdate || !adminData) return false;
-
-    switch (fieldToUpdate) {
-      case 'Business Name':
-        return adminData.newBusinessName && adminData.newBusinessName.trim().length >= 2;
-      
-      case 'About/Description':
-        if (!adminData.newAbout || !adminData.newAbout.trim()) return false;
-        const wordCount = adminData.newAbout.trim().split(/\s+/).length;
-        return wordCount <= 200;
-      
-      case 'Address':
-        return adminData.newAddress && adminData.newAddress.trim();
-      
-      case 'Contact Number':
-      case 'WhatsApp Number':
-        const phoneField = fieldToUpdate === 'Contact Number' ? 'newContact' : 'newWhatsApp';
-        return adminData[phoneField] && adminData[phoneField].length === 9;
-      
-      case 'Email':
-        if (!adminData.newEmail) return false;
-        const emailRegex = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-        return emailRegex.test(adminData.newEmail);
-      
-      case 'Category':
-        if (!adminData.newCategory) return false;
-        return adminData.newCategory !== 'other' || (adminData.customCategory && adminData.customCategory.trim());
-      
-      case 'Location':
-        if (!adminData.newLocation || !adminData.newDistrict) return false;
-        return adminData.newLocation !== 'other' || (adminData.customLocation && adminData.customLocation.trim());
-      
-      case 'District':
-        return adminData.newDistrict && adminData.newDistrict.trim();
-      
-      case 'Facebook Page':
-      case 'Website':
-      case 'Location URL':
-        const urlField = fieldToUpdate === 'Facebook Page' ? 'newFacebook' :
-                        fieldToUpdate === 'Website' ? 'newWebsite' : 'newLocationUrl';
-        if (!adminData[urlField]) return false;
-        const urlRegex = /^https?:\/\/.+/;
-        return urlRegex.test(adminData[urlField]);
-      
-      case 'Operating Hours':
-        if (adminData.alwaysOpen) return true;
-        return Object.values(adminData.operatingHours || {}).some(day => day.isOpen);
-      
-      default:
-        return adminData.customChange && adminData.customChange.trim();
-    }
+  // Check if category or location is new
+  const isNewCategory = (categoryName) => {
+    return !categories.some(cat => cat.name.toLowerCase() === categoryName.toLowerCase());
   };
 
-  const checkForNewCategoryOrLocation = async (fieldToUpdate, adminData) => {
-    const notifications = [];
-
-    if (fieldToUpdate === 'Category') {
-      const categoryValue = adminData.newCategory === 'other' ? adminData.customCategory : adminData.newCategory;
-      const existingCategory = categories.find(cat => 
-        cat.name.toLowerCase() === categoryValue.toLowerCase()
-      );
-      
-      if (!existingCategory && categoryValue) {
-        notifications.push({
-          type: 'new_category',
-          value: categoryValue,
-          message: `"${categoryValue}" is a new category not in the current list.`
-        });
-      }
-    }
-
-    if (fieldToUpdate === 'Location') {
-      const locationValue = adminData.newLocation === 'other' ? adminData.customLocation : adminData.newLocation;
-      const existingLocation = locations.find(loc => 
-        loc.toLowerCase() === locationValue.toLowerCase()
-      );
-      
-      if (!existingLocation && locationValue) {
-        notifications.push({
-          type: 'new_location',
-          value: locationValue,
-          message: `"${locationValue}" is a new location not in the current list.`
-        });
-      }
-    }
-
-    return notifications;
+  const isNewLocation = (locationName) => {
+    return !locations.some(loc => loc.toLowerCase() === locationName.toLowerCase());
   };
 
+  // Add new category if needed
   const addNewCategoryIfNeeded = async (categoryName) => {
     try {
-      // Check if category already exists
       const existingCategory = categories.find(cat => 
         cat.name.toLowerCase() === categoryName.toLowerCase()
       );
@@ -245,7 +202,6 @@ const UpdateBusinessRequest = () => {
           createdBy: 'admin'
         });
         console.log('New category added:', categoryName);
-        // Refresh categories list
         await fetchCategoriesAndLocations();
       }
     } catch (error) {
@@ -253,148 +209,404 @@ const UpdateBusinessRequest = () => {
     }
   };
 
-  const prepareUpdateData = (fieldToUpdate, adminData) => {
-    let updateData = {};
-    let newValue = '';
-
-    switch (fieldToUpdate) {
+  // Edit functions
+  const startEditing = (request) => {
+    setEditingRequest(request.id);
+    
+    // Initialize edit data based on the field being updated
+    let initialData = {};
+    
+    switch (request.fieldToUpdate) {
       case 'Business Name':
-        newValue = adminData.newBusinessName.trim();
-        updateData.name = newValue;
+        initialData.name = request.newValue || '';
         break;
-      
       case 'About/Description':
-        newValue = adminData.newAbout.trim();
-        updateData.about = newValue;
+        initialData.about = request.newValue || '';
         break;
-      
       case 'Address':
-        newValue = adminData.newAddress.trim();
-        updateData.address = newValue;
+        initialData.address = request.newValue || '';
         break;
-      
       case 'Contact Number':
-        newValue = `+94${adminData.newContact}`;
-        updateData.contact = newValue;
+        initialData.contact = request.newValue ? request.newValue.replace('+94', '') : '';
         break;
-      
       case 'WhatsApp Number':
-        newValue = `+94${adminData.newWhatsApp}`;
-        updateData.whatsapp = newValue;
+        initialData.whatsapp = request.newValue ? request.newValue.replace('+94', '') : '';
         break;
-      
       case 'Email':
-        newValue = adminData.newEmail.toLowerCase();
-        updateData.email = newValue;
+        initialData.email = request.newValue || '';
         break;
-      
       case 'Category':
-        newValue = adminData.newCategory === 'other' ? adminData.customCategory.trim() : adminData.newCategory;
-        updateData.category = newValue;
+        initialData.category = request.newValue || '';
         break;
-      
       case 'Location':
-        newValue = adminData.newLocation === 'other' ? adminData.customLocation.trim() : adminData.newLocation;
-        updateData.location = newValue;
-        updateData.district = adminData.newDistrict;
+        try {
+          const locationData = JSON.parse(request.newValue || '{}');
+          initialData.location = locationData.location || request.newValue || '';
+          initialData.district = locationData.district || '';
+        } catch {
+          initialData.location = request.newValue || '';
+          initialData.district = '';
+        }
         break;
-      
       case 'District':
-        newValue = adminData.newDistrict;
-        updateData.district = newValue;
+        initialData.district = request.newValue || '';
         break;
-      
       case 'Facebook Page':
-        newValue = adminData.newFacebook;
-        updateData.facebook = newValue;
+        initialData.facebook = request.newValue || '';
         break;
-      
       case 'Website':
-        newValue = adminData.newWebsite;
-        updateData.website = newValue;
+        initialData.website = request.newValue || '';
         break;
-      
       case 'Location URL':
-        newValue = adminData.newLocationUrl;
-        updateData.locationUrl = newValue;
+        initialData.locationUrl = request.newValue || '';
         break;
-      
       case 'Operating Hours':
-        updateData.alwaysOpen = adminData.alwaysOpen;
-        updateData.operatingTimes = adminData.alwaysOpen ? null : adminData.operatingHours;
-        newValue = JSON.stringify({
-          alwaysOpen: adminData.alwaysOpen,
-          operatingTimes: adminData.alwaysOpen ? null : adminData.operatingHours
-        });
+        try {
+          const operatingData = JSON.parse(request.newValue || '{}');
+          initialData.alwaysOpen = operatingData.alwaysOpen || false;
+          initialData.operatingTimes = operatingData.operatingTimes || {
+            sunday: { isOpen: false, openTime: '', closeTime: '' },
+            monday: { isOpen: false, openTime: '', closeTime: '' },
+            tuesday: { isOpen: false, openTime: '', closeTime: '' },
+            wednesday: { isOpen: false, openTime: '', closeTime: '' },
+            thursday: { isOpen: false, openTime: '', closeTime: '' },
+            friday: { isOpen: false, openTime: '', closeTime: '' },
+            saturday: { isOpen: false, openTime: '', closeTime: '' }
+          };
+        } catch {
+          initialData.alwaysOpen = false;
+          initialData.operatingTimes = {
+            sunday: { isOpen: false, openTime: '', closeTime: '' },
+            monday: { isOpen: false, openTime: '', closeTime: '' },
+            tuesday: { isOpen: false, openTime: '', closeTime: '' },
+            wednesday: { isOpen: false, openTime: '', closeTime: '' },
+            thursday: { isOpen: false, openTime: '', closeTime: '' },
+            friday: { isOpen: false, openTime: '', closeTime: '' },
+            saturday: { isOpen: false, openTime: '', closeTime: '' }
+          };
+        }
         break;
-      
       default:
-        newValue = adminData.customChange || '';
-        updateData[fieldMappings[fieldToUpdate] || fieldToUpdate.toLowerCase()] = newValue;
+        initialData.customChange = request.newValue || '';
     }
-
-    return { updateData, newValue };
+    
+    setEditData(initialData);
   };
 
-  const handleApproveUpdate = async (request, adminData) => {
+  const cancelEditing = () => {
+    setEditingRequest(null);
+    setEditData({});
+  };
+
+  const saveEdit = async (requestId) => {
+    try {
+      const request = updateRequests.find(r => r.id === requestId);
+      if (!request) return;
+
+      const docRef = doc(db, 'Temporary-Update-Requests', requestId);
+      
+      let updateData = {};
+      let newValue = '';
+
+      // Prepare update data based on field type
+      switch (request.fieldToUpdate) {
+        case 'Business Name':
+          newValue = editData.name?.trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'About/Description':
+          newValue = editData.about?.trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Address':
+          newValue = editData.address?.trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Contact Number':
+          newValue = editData.contact ? `+94${editData.contact}` : '';
+          updateData.newValue = newValue;
+          break;
+        case 'WhatsApp Number':
+          newValue = editData.whatsapp ? `+94${editData.whatsapp}` : '';
+          updateData.newValue = newValue;
+          break;
+        case 'Email':
+          newValue = editData.email?.toLowerCase().trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Category':
+          newValue = editData.category || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Location':
+          const locationData = {
+            location: editData.location || '',
+            district: editData.district || ''
+          };
+          newValue = JSON.stringify(locationData);
+          updateData.newValue = newValue;
+          break;
+        case 'District':
+          newValue = editData.district || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Facebook Page':
+          newValue = editData.facebook?.trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Website':
+          newValue = editData.website?.trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Location URL':
+          newValue = editData.locationUrl?.trim() || '';
+          updateData.newValue = newValue;
+          break;
+        case 'Operating Hours':
+          const operatingData = {
+            alwaysOpen: Boolean(editData.alwaysOpen),
+            operatingTimes: editData.alwaysOpen ? null : editData.operatingTimes
+          };
+          newValue = JSON.stringify(operatingData);
+          updateData.newValue = newValue;
+          break;
+        default:
+          newValue = editData.customChange || '';
+          updateData.newValue = newValue;
+      }
+
+      updateData.lastUpdated = new Date();
+
+      await updateDoc(docRef, updateData);
+      
+      showAlert('success', 'Updated Successfully', 'Update request has been modified.');
+      
+      setEditingRequest(null);
+      setEditData({});
+      fetchUpdateRequests();
+      
+    } catch (error) {
+      console.error('Error updating request:', error);
+      showAlert('error', 'Update Failed', 'Failed to update request. Please try again.');
+    }
+  };
+
+  const handleEditInputChange = (field, value) => {
+    setEditData(prev => ({
+      ...prev,
+      [field]: value
+    }));
+  };
+
+  const handleEditDayToggle = (day) => {
+    setEditData(prev => ({
+      ...prev,
+      operatingTimes: {
+        ...prev.operatingTimes,
+        [day]: {
+          ...prev.operatingTimes[day],
+          isOpen: !prev.operatingTimes[day].isOpen,
+          openTime: !prev.operatingTimes[day].isOpen ? prev.operatingTimes[day].openTime : '',
+          closeTime: !prev.operatingTimes[day].isOpen ? prev.operatingTimes[day].closeTime : ''
+        }
+      }
+    }));
+  };
+
+  const handleEditTimeChange = (day, timeType, value) => {
+    setEditData(prev => ({
+      ...prev,
+      operatingTimes: {
+        ...prev.operatingTimes,
+        [day]: {
+          ...prev.operatingTimes[day],
+          [timeType]: value
+        }
+      }
+    }));
+  };
+
+  // Delete temporary images from Firebase Storage
+  const deleteTemporaryImages = async (imageUrls) => {
+    if (!imageUrls || !Array.isArray(imageUrls) || imageUrls.length === 0) {
+      return;
+    }
+
+    for (const imageUrl of imageUrls) {
+      try {
+        const urlParts = imageUrl.split('/');
+        const encodedPath = urlParts[urlParts.length - 1].split('?')[0];
+        const decodedPath = decodeURIComponent(encodedPath);
+        const imageRef = ref(storage, decodedPath);
+        await deleteObject(imageRef);
+      } catch (error) {
+        console.error('Error deleting temporary image:', imageUrl, error);
+      }
+    }
+  };
+
+  const handleApproveUpdate = async (request) => {
     if (processingIds.has(request.id)) return;
 
-    if (!adminData.fieldToUpdate) {
-      alert('Please select the field to update.');
-      return;
-    }
-
-    if (!validateAdminInput(adminData.fieldToUpdate, adminData)) {
-      alert('Please fill in all required fields with valid data.');
-      return;
-    }
-
     if (!request.businessExists || !request.businessData) {
-      alert('Cannot update: Business not found in the system.');
+      showAlert('error', 'Business Not Found', 'Cannot update: Business not found in the system.');
       return;
     }
 
-    // Check for new categories or locations
-    const notifications = await checkForNewCategoryOrLocation(adminData.fieldToUpdate, adminData);
-    
-    if (notifications.length > 0) {
-      const notificationMessages = notifications.map(n => n.message).join('\n');
-      const confirmWithNotification = window.confirm(
-        `NOTICE: New entries detected!\n\n${notificationMessages}\n\nDo you want to proceed with the update? These new entries will be added to the system.`
-      );
-      
-      if (!confirmWithNotification) {
+        const categoryIsNew = !categoriesLoading && request.fieldToUpdate === 'Category' && isNewCategory(request.newValue);
+        const locationIsNew = !locationsLoading && request.fieldToUpdate === 'Location' && (() => {
+      try {
+        const locationData = JSON.parse(request.newValue);
+      return isNewLocation(locationData.location);
+    } catch {
+      return isNewLocation(request.newValue);
+    }
+    })();
+
+    if (categoryIsNew || locationIsNew) {
+    showAlert('error', 'New Field Detected', 
+      `This ${request.fieldToUpdate.toLowerCase()} is new and needs to be added to the system first. Please edit the request or add the new ${request.fieldToUpdate.toLowerCase()} manually before approving.`);
+    return;
+    }
+
+    // For image updates, check if admin has uploaded new images
+    if (request.fieldToUpdate === 'Business Images') {
+      const adminImagesForRequest = adminImages[request.id];
+      if (!adminImagesForRequest || !Array.isArray(adminImagesForRequest) || adminImagesForRequest.length === 0) {
+        showAlert('error', 'Images Required', 'Please upload the new business images before approving.');
         return;
       }
 
-      // Add new categories if needed
-      for (const notification of notifications) {
-        if (notification.type === 'new_category') {
-          await addNewCategoryIfNeeded(notification.value);
+      // Check if all images are uploaded
+      const allUploaded = adminImagesForRequest.every(img => img.uploaded && img.downloadURL);
+      if (!allUploaded) {
+        showAlert('error', 'Upload Incomplete', 'Please wait for all images to finish uploading.');
+        return;
+      }
+    }
+
+    // Check for new categories or locations
+    if (request.fieldToUpdate === 'Category' && isNewCategory(request.newValue)) {
+      const confirmWithNotification = window.confirm(
+        `NOTICE: "${request.newValue}" is a new category not in the current list.\n\nDo you want to proceed with the update? This new category will be added to the system.`
+      );
+      
+      if (!confirmWithNotification) return;
+      await addNewCategoryIfNeeded(request.newValue);
+    }
+
+    if (request.fieldToUpdate === 'Location') {
+      try {
+        const locationData = JSON.parse(request.newValue);
+        if (isNewLocation(locationData.location)) {
+          const confirmWithNotification = window.confirm(
+            `NOTICE: "${locationData.location}" is a new location not in the current list.\n\nDo you want to proceed with the update?`
+          );
+          if (!confirmWithNotification) return;
+        }
+      } catch (error) {
+        // Handle non-JSON location values
+        if (isNewLocation(request.newValue)) {
+          const confirmWithNotification = window.confirm(
+            `NOTICE: "${request.newValue}" is a new location not in the current list.\n\nDo you want to proceed with the update?`
+          );
+          if (!confirmWithNotification) return;
         }
       }
     }
 
-    const { updateData, newValue } = prepareUpdateData(adminData.fieldToUpdate, adminData);
+    let confirmMessage = `Are you sure you want to approve this update for "${request.businessName}"?\n\nField: ${request.fieldToUpdate}`;
     
-    const confirmMessage = `Are you sure you want to approve this update for "${request.businessName}"?\n\nField: ${adminData.fieldToUpdate}\nNew Value: ${newValue}`;
-    
-    if (!window.confirm(confirmMessage)) {
-      return;
+    if (request.fieldToUpdate !== 'Business Images') {
+      confirmMessage += `\nNew Value: ${request.newValue}`;
     }
+    
+    if (!window.confirm(confirmMessage)) return;
     
     setProcessingIds(prev => new Set([...prev, request.id]));
     
     try {
-      const businessRef = doc(db, 'BusinessList', request.businessData.id);
-      
+      const businessRef = doc(db, 'BusinessList', request.businessData.docId);
+      let updateData = {};
+      let newValue = request.newValue;
+
+      // Prepare update data based on field type
+      switch (request.fieldToUpdate) {
+        case 'Business Name':
+          updateData.name = request.newValue;
+          break;
+        case 'About/Description':
+          updateData.about = request.newValue;
+          break;
+        case 'Address':
+          updateData.address = request.newValue;
+          break;
+        case 'Contact Number':
+          updateData.contact = request.newValue;
+          break;
+        case 'WhatsApp Number':
+          updateData.whatsapp = request.newValue;
+          break;
+        case 'Email':
+          updateData.email = request.newValue.toLowerCase();
+          break;
+        case 'Category':
+          updateData.category = request.newValue;
+          break;
+        case 'Location':
+          try {
+            const locationData = JSON.parse(request.newValue);
+            updateData.location = locationData.location;
+            if (locationData.district) {
+              updateData.district = locationData.district;
+            }
+          } catch {
+            updateData.location = request.newValue;
+          }
+          break;
+        case 'District':
+          updateData.district = request.newValue;
+          break;
+        case 'Facebook Page':
+          updateData.facebook = request.newValue;
+          break;
+        case 'Website':
+          updateData.website = request.newValue;
+          break;
+        case 'Location URL':
+          updateData.locationUrl = request.newValue;
+          break;
+        case 'Operating Hours':
+          try {
+            const operatingData = JSON.parse(request.newValue);
+            updateData.Always_Open = operatingData.alwaysOpen;
+            updateData.Operating_Times = operatingData.alwaysOpen ? null : operatingData.operatingTimes;
+          } catch {
+            // Handle legacy format
+            updateData.Operating_Times = request.newValue;
+          }
+          break;
+        case 'Business Images':
+          const adminImagesForRequest = adminImages[request.id];
+          const newImageUrls = adminImagesForRequest.map(img => img.downloadURL);
+          updateData.imageUrl = newImageUrls;
+          
+          // Delete old images if they exist
+          if (request.businessData.imageUrl && Array.isArray(request.businessData.imageUrl)) {
+            await deleteTemporaryImages(request.businessData.imageUrl);
+          }
+          
+          newValue = `Updated with ${newImageUrls.length} new images`;
+          break;
+      }
+
       // Add metadata about the update
       updateData.lastUpdatedAt = new Date();
       updateData.lastUpdateBy = 'admin';
       updateData.updateHistory = request.businessData.updateHistory || [];
       updateData.updateHistory.push({
-        field: adminData.fieldToUpdate,
-        oldValue: request.businessData[fieldMappings[adminData.fieldToUpdate]] || 'N/A',
+        field: request.fieldToUpdate,
+        oldValue: request.businessData[fieldMappings[request.fieldToUpdate]] || 'N/A',
         newValue: newValue,
         updatedAt: new Date(),
         updatedBy: 'admin',
@@ -403,17 +615,24 @@ const UpdateBusinessRequest = () => {
 
       await updateDoc(businessRef, updateData);
       
-      // Remove the request from Temporary_Update_Business
-      await deleteDoc(doc(db, 'Temporary_Update_Business', request.id));
+      // Remove the request from Temporary-Update-Request
+      await deleteDoc(doc(db, 'Temporary-Update-Requests', request.id));
       
-      alert(`Update approved successfully! Business "${request.businessName}" has been updated.`);
+      // Clear admin images for this request
+      if (request.fieldToUpdate === 'Business Images') {
+        setAdminImages(prev => {
+          const newImages = { ...prev };
+          delete newImages[request.id];
+          return newImages;
+        });
+      }
       
-      // Refresh the requests
+      showAlert('success', 'Update Approved', `Update for "${request.businessName}" has been approved successfully.`);
       await fetchUpdateRequests();
       
     } catch (error) {
       console.error('Error approving update:', error);
-      alert('Error approving update. Please try again.');
+      showAlert('error', 'Approval Failed', `Error approving update: ${error.message}. Please try again.`);
     } finally {
       setProcessingIds(prev => {
         const newSet = new Set(prev);
@@ -428,24 +647,47 @@ const UpdateBusinessRequest = () => {
 
     const reason = window.prompt(`Why are you rejecting this update request for "${request.businessName}"?\n\nEnter rejection reason:`);
     
-    if (reason === null) return; // User cancelled
+    if (reason === null) return;
     
     if (!reason.trim()) {
-      alert('Please provide a reason for rejection.');
+      showAlert('error', 'Reason Required', 'Please provide a reason for rejection.');
       return;
     }
     
     setProcessingIds(prev => new Set([...prev, request.id]));
     
     try {
-      await deleteDoc(doc(db, 'Temporary_Update_Business', request.id));
+      // If this is an image update request, clean up admin uploaded images
+      if (request.fieldToUpdate === 'Business Images') {
+        const adminImagesForRequest = adminImages[request.id];
+        if (adminImagesForRequest && Array.isArray(adminImagesForRequest)) {
+          for (const adminImage of adminImagesForRequest) {
+            if (adminImage.storageRef) {
+              try {
+                await deleteObject(adminImage.storageRef);
+              } catch (error) {
+                console.error('Error deleting admin image:', error);
+              }
+            }
+          }
+        }
+        
+        // Clear admin images for this request
+        setAdminImages(prev => {
+          const newImages = { ...prev };
+          delete newImages[request.id];
+          return newImages;
+        });
+      }
       
-      alert(`Update request rejected. Reason: ${reason}`);
+      await deleteDoc(doc(db, 'Temporary-Update-Requests', request.id));
+      
+      showAlert('success', 'Request Rejected', `Update request rejected. Reason: ${reason}`);
       await fetchUpdateRequests();
       
     } catch (error) {
       console.error('Error rejecting update request:', error);
-      alert('Error rejecting update request');
+      showAlert('error', 'Rejection Failed', 'Error rejecting update request. Please try again.');
     } finally {
       setProcessingIds(prev => {
         const newSet = new Set(prev);
@@ -461,13 +703,8 @@ const UpdateBusinessRequest = () => {
       const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
       return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
     } catch (error) {
-      console.error('Error formatting date:', error);
       return 'N/A';
     }
-  };
-
-  const getStatusColor = (businessExists) => {
-    return businessExists ? '#28a745' : '#dc3545';
   };
 
   const toggleRequestExpansion = (requestId) => {
@@ -482,161 +719,242 @@ const UpdateBusinessRequest = () => {
     });
   };
 
-  const parseOperatingHours = (operatingHoursString) => {
-    try {
-      const parsed = JSON.parse(operatingHoursString);
-      return {
-        alwaysOpen: parsed.alwaysOpen || false,
-        operatingTimes: parsed.operatingTimes || {}
-      };
-    } catch (error) {
-      return {
-        alwaysOpen: false,
-        operatingTimes: {}
-      };
-    }
+  const handleAdminImageChange = (requestId, images) => {
+    setAdminImages(prev => ({
+      ...prev,
+      [requestId]: Array.isArray(images) ? images : []
+    }));
   };
 
-  // Helper function to parse requested location data
-  const parseLocationRequest = (newValue) => {
-    try {
-      // First try to parse as JSON
-      const parsed = JSON.parse(newValue);
-      return {
-        location: parsed.location || parsed.newLocation || '',
-        district: parsed.district || parsed.newDistrict || ''
-      };
-    } catch (error) {
-      // If it's not JSON, check if it contains both location and district info
-      if (typeof newValue === 'string') {
-        // Look for patterns like "Location: X, District: Y" or similar
-        const locationMatch = newValue.match(/location[:\s]*([^,\n]+)/i);
-        const districtMatch = newValue.match(/district[:\s]*([^,\n]+)/i);
+  // Form field component for editing
+  const EditFormField = ({ 
+    label, 
+    type = 'text', 
+    field, 
+    placeholder, 
+    required = false, 
+    options,
+    isLoading = false,
+    rows = 3
+  }) => {
+    const renderPhoneInput = () => (
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        <span style={{
+          color: colors.darkNavy,
+          fontWeight: '500',
+          fontSize: '0.9rem',
+          whiteSpace: 'nowrap',
+          marginRight: '0.5rem'
+        }}>
+          +94
+        </span>
+        <input
+          type="text"
+          value={editData[field] || ''}
+          onChange={(e) => {
+            const value = e.target.value.replace(/\D/g, '');
+            if (value.length <= 9) {
+              handleEditInputChange(field, value);
+            }
+          }}
+          placeholder="712345678"
+          maxLength="9"
+          style={{
+            flex: 1,
+            padding: '0.6rem 0.8rem',
+            border: `1px solid ${colors.lightBlue}`,
+            borderRadius: '6px',
+            fontSize: '0.9rem',
+            boxSizing: 'border-box'
+          }}
+        />
+      </div>
+    );
+
+    return (
+      <div style={{ marginBottom: '1rem' }}>
+        <label style={{
+          display: 'block',
+          marginBottom: '0.4rem',
+          color: colors.darkNavy,
+          fontWeight: '600',
+          fontSize: '0.9rem'
+        }}>
+          {label} {required && <span style={{ color: 'red' }}>*</span>}
+        </label>
         
-        return {
-          location: locationMatch ? locationMatch[1].trim() : newValue.trim(),
-          district: districtMatch ? districtMatch[1].trim() : ''
-        };
-      }
-      
-      return {
-        location: newValue || '',
-        district: ''
-      };
-    }
+        {(field === 'contact' || field === 'whatsapp') ? renderPhoneInput() : 
+        type === 'textarea' ? (
+          <textarea
+            value={editData[field] || ''}
+            onChange={(e) => handleEditInputChange(field, e.target.value)}
+            placeholder={placeholder}
+            rows={rows}
+            style={{
+              width: '100%',
+              padding: '0.6rem 0.8rem',
+              border: `1px solid ${colors.lightBlue}`,
+              borderRadius: '6px',
+              fontSize: '0.9rem',
+              resize: 'vertical',
+              boxSizing: 'border-box',
+              fontFamily: 'inherit'
+            }}
+          />
+        ) : type === 'select' ? (
+          <select
+            value={editData[field] || ''}
+            onChange={(e) => handleEditInputChange(field, e.target.value)}
+            disabled={isLoading}
+            style={{
+              width: '100%',
+              padding: '0.6rem 0.8rem',
+              border: `1px solid ${colors.lightBlue}`,
+              borderRadius: '6px',
+              fontSize: '0.9rem',
+              boxSizing: 'border-box',
+              backgroundColor: isLoading ? '#f0f0f0' : 'white',
+              cursor: isLoading ? 'not-allowed' : 'pointer'
+            }}
+          >
+            <option value="">{isLoading ? `Loading ${label.toLowerCase()}...` : `Select ${label}`}</option>
+            {options?.map((option, index) => (
+              <option key={index} value={typeof option === 'object' ? option.name : option}>
+                {typeof option === 'object' ? option.name : option}
+              </option>
+            ))}
+          </select>
+        ) : type === 'checkbox' ? (
+          <label style={{
+            display: 'flex',
+            alignItems: 'center',
+            cursor: 'pointer',
+            fontSize: '0.9rem',
+            fontWeight: '500'
+          }}>
+            <input
+              type="checkbox"
+              checked={editData[field] || false}
+              onChange={(e) => handleEditInputChange(field, e.target.checked)}
+              style={{
+                marginRight: '0.5rem',
+                transform: 'scale(1.2)'
+              }}
+            />
+            Always Open (24/7)
+          </label>
+        ) : (
+          <input
+            type={type}
+            value={editData[field] || ''}
+            onChange={(e) => {
+              let value = e.target.value;
+              if (type === 'email') {
+                value = value.replace(/[^a-zA-Z0-9@._-]/g, '').toLowerCase();
+              }
+              handleEditInputChange(field, value);
+            }}
+            placeholder={placeholder}
+            style={{
+              width: '100%',
+              padding: '0.6rem 0.8rem',
+              border: `1px solid ${colors.lightBlue}`,
+              borderRadius: '6px',
+              fontSize: '0.9rem',
+              boxSizing: 'border-box'
+            }}
+          />
+        )}
+      </div>
+    );
   };
 
-  const UpdateRequestCard = ({ request, index }) => {
-    const [adminData, setAdminData] = useState(() => {
-      // Initialize adminData based on the request
-      let initialData = {
-        fieldToUpdate: request.fieldToUpdate || '',
-        newBusinessName: '',
-        newAbout: '',
-        newAddress: '',
-        newContact: '',
-        newWhatsApp: '',
-        newEmail: '',
-        newFacebook: '',
-        newWebsite: '',
-        newLocationUrl: '',
-        newCategory: '',
-        customCategory: '',
-        newLocation: '',
-        customLocation: '',
-        newDistrict: '',
-        alwaysOpen: false,
-        operatingHours: {
-          sunday: { isOpen: false, openTime: '', closeTime: '' },
-          monday: { isOpen: false, openTime: '', closeTime: '' },
-          tuesday: { isOpen: false, openTime: '', closeTime: '' },
-          wednesday: { isOpen: false, openTime: '', closeTime: '' },
-          thursday: { isOpen: false, openTime: '', closeTime: '' },
-          friday: { isOpen: false, openTime: '', closeTime: '' },
-          saturday: { isOpen: false, openTime: '', closeTime: '' }
-        },
-        customChange: ''
-      };
+  // Operating Hours Edit Component
+  const OperatingHoursEdit = () => {
+    return (
+      <div style={{ marginBottom: '1.5rem' }}>
+        <h4 style={{ color: colors.darkNavy, marginBottom: '1rem', fontSize: '1rem' }}>
+          Operating Hours
+        </h4>
+        
+        <EditFormField
+          label="Always Open"
+          field="alwaysOpen"
+          type="checkbox"
+        />
 
-      // Pre-populate operating hours if this is an operating hours request
-      if (request.fieldToUpdate === 'Operating Hours' && request.newValue) {
-        const operatingData = parseOperatingHours(request.newValue);
-        initialData.alwaysOpen = operatingData.alwaysOpen;
-        initialData.operatingHours = operatingData.operatingTimes || initialData.operatingHours;
-      }
+        {!editData.alwaysOpen && (
+          <div style={{ marginTop: '1rem' }}>
+            {daysOfWeek.map(({ key, label }) => (
+              <div key={key} style={{
+                display: 'grid',
+                gridTemplateColumns: '100px 1fr 1fr',
+                gap: '0.5rem',
+                alignItems: 'center',
+                marginBottom: '0.8rem',
+                padding: '0.8rem',
+                border: `1px solid ${colors.lightBlue}`,
+                borderRadius: '6px',
+                backgroundColor: editData.operatingTimes?.[key]?.isOpen ? '#f8f9ff' : '#f5f5f5'
+              }}>
+                <label style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  cursor: 'pointer',
+                  fontSize: '0.85rem',
+                  fontWeight: '500'
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={editData.operatingTimes?.[key]?.isOpen || false}
+                    onChange={() => handleEditDayToggle(key)}
+                    style={{
+                      marginRight: '0.3rem',
+                      transform: 'scale(1.1)'
+                    }}
+                  />
+                  {label}
+                </label>
+                
+                <input
+                  type="time"
+                  value={editData.operatingTimes?.[key]?.openTime || ''}
+                  onChange={(e) => handleEditTimeChange(key, 'openTime', e.target.value)}
+                  disabled={!editData.operatingTimes?.[key]?.isOpen}
+                  style={{
+                    padding: '0.4rem',
+                    border: `1px solid ${colors.lightBlue}`,
+                    borderRadius: '4px',
+                    fontSize: '0.8rem',
+                    backgroundColor: editData.operatingTimes?.[key]?.isOpen ? 'white' : '#f0f0f0'
+                  }}
+                />
+                
+                <input
+                  type="time"
+                  value={editData.operatingTimes?.[key]?.closeTime || ''}
+                  onChange={(e) => handleEditTimeChange(key, 'closeTime', e.target.value)}
+                  disabled={!editData.operatingTimes?.[key]?.isOpen}
+                  style={{
+                    padding: '0.4rem',
+                    border: `1px solid ${colors.lightBlue}`,
+                    borderRadius: '4px',
+                    fontSize: '0.8rem',
+                    backgroundColor: editData.operatingTimes?.[key]?.isOpen ? 'white' : '#f0f0f0'
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
-      return initialData;
-    });
-
-    const isProcessing = processingIds.has(request.id);
-    const isExpanded = expandedRequests.has(request.id);
-
-    // Parse requested location data if it's a location request
-    const requestedLocationData = request.fieldToUpdate === 'Location' ? 
-      parseLocationRequest(request.newValue) : null;
-
-    const handleAdminInputChange = (e) => {
-      const { name, value } = e.target;
-      
-      if (name === 'newContact' || name === 'newWhatsApp') {
-        const numericValue = value.replace(/\D/g, '');
-        if (numericValue.length <= 9) {
-          setAdminData(prev => ({
-            ...prev,
-            [name]: numericValue
-          }));
-        }
-      } else if (name === 'newEmail') {
-        const emailValue = value.replace(/[^a-zA-Z0-9@._-]/g, '').toLowerCase();
-        setAdminData(prev => ({
-          ...prev,
-          [name]: emailValue
-        }));
-      } else {
-        setAdminData(prev => ({
-          ...prev,
-          [name]: value
-        }));
-      }
-    };
-
-    const handleAlwaysOpenToggle = () => {
-      setAdminData(prev => ({
-        ...prev,
-        alwaysOpen: !prev.alwaysOpen
-      }));
-    };
-
-    const handleDayToggle = (day) => {
-      setAdminData(prev => ({
-        ...prev,
-        operatingHours: {
-          ...prev.operatingHours,
-          [day]: {
-            ...prev.operatingHours[day],
-            isOpen: !prev.operatingHours[day].isOpen,
-            openTime: !prev.operatingHours[day].isOpen ? prev.operatingHours[day].openTime : '',
-            closeTime: !prev.operatingHours[day].isOpen ? prev.operatingHours[day].closeTime : ''
-          }
-        }
-      }));
-    };
-
-    const handleTimeChange = (day, timeType, value) => {
-      setAdminData(prev => ({
-        ...prev,
-        operatingHours: {
-          ...prev.operatingHours,
-          [day]: {
-            ...prev.operatingHours[day],
-            [timeType]: value
-          }
-        }
-      }));
-    };
-
-    const renderRequestedValue = () => {
-      if (request.fieldToUpdate === 'Location' && requestedLocationData) {
+  const renderRequestedValue = (request) => {
+    if (request.fieldToUpdate === 'Location') {
+      try {
+        const locationData = JSON.parse(request.newValue);
         return (
           <div style={{ 
             backgroundColor: '#f0f8ff',
@@ -646,7 +964,7 @@ const UpdateBusinessRequest = () => {
             marginTop: '0.5rem'
           }}>
             <div style={{ 
-              marginBottom: requestedLocationData.district ? '0.8rem' : '0', 
+              marginBottom: locationData.district ? '0.8rem' : '0', 
               display: 'flex', 
               alignItems: 'center',
               flexWrap: 'wrap',
@@ -661,10 +979,10 @@ const UpdateBusinessRequest = () => {
                 fontSize: '0.9rem',
                 fontWeight: '500'
               }}>
-                {requestedLocationData.location || 'Not specified'}
+                {locationData.location || 'Not specified'}
               </span>
             </div>
-            {requestedLocationData.district && (
+            {locationData.district && (
               <div style={{ 
                 display: 'flex', 
                 alignItems: 'center',
@@ -680,23 +998,14 @@ const UpdateBusinessRequest = () => {
                   fontSize: '0.9rem',
                   fontWeight: '500'
                 }}>
-                  {requestedLocationData.district}
+                  {locationData.district}
                 </span>
-              </div>
-            )}
-            {!requestedLocationData.district && (
-              <div style={{ 
-                fontSize: '0.8rem', 
-                color: '#ff6600',
-                fontStyle: 'italic',
-                marginTop: '0.3rem'
-              }}>
-                No district information provided in the request
               </div>
             )}
           </div>
         );
-      } else {
+      } catch (error) {
+        // If not JSON, treat as simple location string
         return (
           <div style={{ 
             margin: '0.5rem 0', 
@@ -713,656 +1022,484 @@ const UpdateBusinessRequest = () => {
           </div>
         );
       }
-    };
-
-    const renderAdminFormField = () => {
-      if (!adminData.fieldToUpdate) return null;
-
-      switch (adminData.fieldToUpdate) {
-        case 'Business Name':
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Business Name: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <input
-                type="text"
-                name="newBusinessName"
-                value={adminData.newBusinessName}
-                onChange={handleAdminInputChange}
-                placeholder="Enter new business name"
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-          );
-
-        case 'About/Description':
-          const wordCount = adminData.newAbout ? adminData.newAbout.trim().split(/\s+/).length : 0;
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Description: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <textarea
-                name="newAbout"
-                value={adminData.newAbout}
-                onChange={handleAdminInputChange}
-                placeholder="Enter new business description"
-                rows={4}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  fontFamily: 'inherit',
-                  resize: 'vertical',
-                  boxSizing: 'border-box'
-                }}
-              />
-              <small style={{ 
-                color: wordCount > 180 ? '#ff6600' : colors.mediumBlue,
-                fontSize: '0.8rem',
-                display: 'block',
-                marginTop: '0.3rem'
-              }}>
-                {wordCount}/200 words
-              </small>
-            </div>
-          );
-
-        case 'Address':
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Address: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <textarea
-                name="newAddress"
-                value={adminData.newAddress}
-                onChange={handleAdminInputChange}
-                placeholder="Enter new business address"
-                rows={3}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  fontFamily: 'inherit',
-                  resize: 'vertical',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-          );
-
-        case 'Contact Number':
-        case 'WhatsApp Number':
-          const fieldName = adminData.fieldToUpdate === 'Contact Number' ? 'newContact' : 'newWhatsApp';
-          const placeholder = adminData.fieldToUpdate === 'Contact Number' ? '712345678' : '712345678';
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New {adminData.fieldToUpdate}: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                <span style={{ 
-                  color: colors.darkNavy,
-                  fontWeight: '500',
-                  fontSize: '0.9rem',
-                  marginRight: '0.5rem'
-                }}>
-                  +94
-                </span>
-                <input
-                  type="text"
-                  name={fieldName}
-                  value={adminData[fieldName]}
-                  onChange={handleAdminInputChange}
-                  placeholder={placeholder}
-                  maxLength="9"
-                  style={{ 
-                    flex: 1,
-                    padding: '0.7rem',
-                    border: `2px solid ${colors.lightBlue}`,
-                    borderRadius: '5px',
-                    fontSize: '0.9rem',
-                    boxSizing: 'border-box'
-                  }}
-                />
-                <small style={{ 
-                  marginLeft: '0.5rem',
-                  color: colors.mediumBlue,
-                  fontSize: '0.8rem'
-                }}>
-                  {adminData[fieldName].length}/9
-                </small>
-              </div>
-            </div>
-          );
-
-        case 'Email':
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Email: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <input
-                type="email"
-                name="newEmail"
-                value={adminData.newEmail}
-                onChange={handleAdminInputChange}
-                placeholder="business@example.com"
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-          );
-
-        case 'Category':
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Category: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <select
-                name="newCategory"
-                value={adminData.newCategory}
-                onChange={handleAdminInputChange}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  backgroundColor: 'white',
-                  boxSizing: 'border-box',
-                  marginBottom: '0.5rem'
-                }}
-              >
-                <option value="">Select new category</option>
-                {categories.map(category => (
-                  <option key={category.id} value={category.name}>
-                    {category.name}
-                  </option>
-                ))}
-                <option value="other">Other (Specify below)</option>
-              </select>
-              
-              {adminData.newCategory === 'other' && (
-                <input
-                  type="text"
-                  name="customCategory"
-                  value={adminData.customCategory}
-                  onChange={handleAdminInputChange}
-                  placeholder="Please specify the business category"
-                  style={{ 
-                    width: '100%',
-                    padding: '0.7rem',
-                    border: `2px solid ${colors.lightBlue}`,
-                    borderRadius: '5px',
-                    fontSize: '0.9rem',
-                    boxSizing: 'border-box'
-                  }}
-                />
-              )}
-            </div>
-          );
-
-        case 'Location':
-          return (
-            <div>
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ 
-                  display: 'block',
-                  marginBottom: '0.5rem',
-                  color: colors.darkNavy,
-                  fontWeight: 'bold',
-                  fontSize: '0.9rem'
-                }}>
-                  New Location: <span style={{ color: 'red' }}>*</span>
-                </label>
-                <select
-                  name="newLocation"
-                  value={adminData.newLocation}
-                  onChange={handleAdminInputChange}
-                  style={{ 
-                    width: '100%',
-                    padding: '0.7rem',
-                    border: `2px solid ${colors.lightBlue}`,
-                    borderRadius: '5px',
-                    fontSize: '0.9rem',
-                    backgroundColor: 'white',
-                    boxSizing: 'border-box',
-                    marginBottom: '0.5rem'
-                  }}
-                >
-                  <option value="">Select new location</option>
-                  {locations.map(location => (
-                    <option key={location} value={location}>
-                      {location}
-                    </option>
-                  ))}
-                  <option value="other">Other (Specify below)</option>
-                </select>
-                
-                {adminData.newLocation === 'other' && (
-                  <input
-                    type="text"
-                    name="customLocation"
-                    value={adminData.customLocation}
-                    onChange={handleAdminInputChange}
-                    placeholder="Please specify the business location"
-                    style={{ 
-                      width: '100%',
-                      padding: '0.7rem',
-                      border: `2px solid ${colors.lightBlue}`,
-                      borderRadius: '5px',
-                      fontSize: '0.9rem',
-                      boxSizing: 'border-box'
-                    }}
-                  />
-                )}
-              </div>
-
-              <div>
-                <label style={{ 
-                  display: 'block',
-                  marginBottom: '0.5rem',
-                  color: colors.darkNavy,
-                  fontWeight: 'bold',
-                  fontSize: '0.9rem'
-                }}>
-                  New District: <span style={{ color: 'red' }}>*</span>
-                </label>
-                <select
-                  name="newDistrict"
-                  value={adminData.newDistrict}
-                  onChange={handleAdminInputChange}
-                  style={{ 
-                    width: '100%',
-                    padding: '0.7rem',
-                    border: `2px solid ${colors.lightBlue}`,
-                    borderRadius: '5px',
-                    fontSize: '0.9rem',
-                    backgroundColor: 'white',
-                    boxSizing: 'border-box'
-                  }}
-                >
-                  <option value="">Select district</option>
-                  {districts.map(district => (
-                    <option key={district} value={district}>
-                      {district}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          );
-
-        case 'District':
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New District: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <select
-                name="newDistrict"
-                value={adminData.newDistrict}
-                onChange={handleAdminInputChange}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  backgroundColor: 'white',
-                  boxSizing: 'border-box'
-                }}
-              >
-                <option value="">Select new district</option>
-                {districts.map(district => (
-                  <option key={district} value={district}>
-                    {district}
-                  </option>
-                ))}
-              </select>
-            </div>
-          );
-
-        case 'Facebook Page':
-        case 'Website':
-        case 'Location URL':
-          const urlFieldName = adminData.fieldToUpdate === 'Facebook Page' ? 'newFacebook' :
-                              adminData.fieldToUpdate === 'Website' ? 'newWebsite' : 'newLocationUrl';
-          const urlPlaceholder = adminData.fieldToUpdate === 'Facebook Page' ? 'https://facebook.com/your-page' :
-                                 adminData.fieldToUpdate === 'Website' ? 'https://your-website.com' :
-                                 'https://maps.google.com/...';
-          
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New {adminData.fieldToUpdate}: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <input
-                type="url"
-                name={urlFieldName}
-                value={adminData[urlFieldName]}
-                onChange={handleAdminInputChange}
-                placeholder={urlPlaceholder}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-          );
-
-        case 'Operating Hours':
-          return (
-            <div>
-              <h4 style={{ 
-                color: colors.darkNavy,
-                marginBottom: '1rem',
-                fontSize: '1rem',
-                fontWeight: 'bold'
-              }}>
-                New Operating Hours: <span style={{ color: 'red' }}>*</span>
-              </h4>
-              
-              {/* Always Open Option */}
+    } else if (request.fieldToUpdate === 'Operating Hours') {
+      try {
+        const operatingData = JSON.parse(request.newValue);
+        return (
+          <div style={{ 
+            backgroundColor: '#f0f8ff',
+            padding: '1rem',
+            borderRadius: '6px',
+            border: '1px solid #b0d4f1',
+            marginTop: '0.5rem'
+          }}>
+            {operatingData.alwaysOpen ? (
               <div style={{ 
-                marginBottom: '1rem',
-                padding: '0.8rem',
-                border: `2px solid ${adminData.alwaysOpen ? colors.mediumBlue : colors.lightBlue}`,
-                borderRadius: '6px',
-                backgroundColor: adminData.alwaysOpen ? '#e8f4ff' : '#f8f9ff'
+                padding: '1rem', 
+                backgroundColor: '#e8f5e8', 
+                borderRadius: '8px',
+                color: '#2d5a2d',
+                fontWeight: '500'
               }}>
-                <label style={{ 
-                  display: 'flex',
-                  alignItems: 'center',
-                  cursor: 'pointer',
-                  fontSize: '0.95rem',
-                  fontWeight: '600',
-                  color: colors.darkNavy
-                }}>
-                  <input
-                    type="checkbox"
-                    checked={adminData.alwaysOpen}
-                    onChange={handleAlwaysOpenToggle}
-                    style={{ 
-                      marginRight: '0.5rem',
-                      transform: 'scale(1.2)'
-                    }}
-                  />
-                  Always Open (24/7)
-                </label>
+                Always Open (24/7)
               </div>
-
-              {/* Day-wise Schedule */}
+            ) : (
               <div style={{ 
-                opacity: adminData.alwaysOpen ? 0.5 : 1,
-                pointerEvents: adminData.alwaysOpen ? 'none' : 'auto',
-                transition: 'opacity 0.3s ease'
+                display: 'grid', 
+                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', 
+                gap: '0.5rem',
+                fontSize: '0.9rem' 
               }}>
-                <div style={{ 
-                  display: 'grid',
-                  gap: '0.8rem'
-                }}>
-                  {daysOfWeek.map(({ key, label }) => (
+                {daysOfWeek.map(({ key, label }) => {
+                  const hours = operatingData.operatingTimes?.[key];
+                  return (
                     <div key={key} style={{ 
-                      display: 'grid',
-                      gridTemplateColumns: '100px 1fr 1fr',
-                      gap: '0.8rem',
-                      alignItems: 'center',
-                      padding: '0.8rem',
-                      border: `1px solid ${colors.lightBlue}`,
+                      padding: '0.5rem',
+                      backgroundColor: hours?.isOpen ? '#f0f8ff' : '#f8f8f8',
                       borderRadius: '6px',
-                      backgroundColor: adminData.operatingHours[key].isOpen ? '#f8f9ff' : '#f5f5f5'
+                      borderLeft: `3px solid ${hours?.isOpen ? colors.mediumBlue : '#ccc'}`
                     }}>
-                      <label style={{ 
-                        display: 'flex',
-                        alignItems: 'center',
-                        cursor: 'pointer',
-                        fontSize: '0.85rem',
-                        fontWeight: '500'
-                      }}>
-                        <input
-                          type="checkbox"
-                          checked={adminData.operatingHours[key].isOpen}
-                          onChange={() => handleDayToggle(key)}
-                          disabled={adminData.alwaysOpen}
-                          style={{ 
-                            marginRight: '0.4rem',
-                            transform: 'scale(1.1)'
-                          }}
-                        />
-                        {label}
-                      </label>
-                      
-                      <input
-                        type="time"
-                        value={adminData.operatingHours[key].openTime}
-                        onChange={(e) => handleTimeChange(key, 'openTime', e.target.value)}
-                        disabled={!adminData.operatingHours[key].isOpen || adminData.alwaysOpen}
-                        style={{ 
-                          width: '100%',
-                          padding: '0.5rem',
-                          border: `1px solid ${colors.lightBlue}`,
-                          borderRadius: '4px',
-                          fontSize: '0.85rem',
-                          backgroundColor: (adminData.operatingHours[key].isOpen && !adminData.alwaysOpen) ? 'white' : '#f0f0f0',
-                          cursor: (adminData.operatingHours[key].isOpen && !adminData.alwaysOpen) ? 'pointer' : 'not-allowed'
-                        }}
-                      />
-                      
-                      <input
-                        type="time"
-                        value={adminData.operatingHours[key].closeTime}
-                        onChange={(e) => handleTimeChange(key, 'closeTime', e.target.value)}
-                        disabled={!adminData.operatingHours[key].isOpen || adminData.alwaysOpen}
-                        style={{ 
-                          width: '100%',
-                          padding: '0.5rem',
-                          border: `1px solid ${colors.lightBlue}`,
-                          borderRadius: '4px',
-                          fontSize: '0.85rem',
-                          backgroundColor: (adminData.operatingHours[key].isOpen && !adminData.alwaysOpen) ? 'white' : '#f0f0f0',
-                          cursor: (adminData.operatingHours[key].isOpen && !adminData.alwaysOpen) ? 'pointer' : 'not-allowed'
-                        }}
-                      />
+                      <strong>{label}:</strong>{' '}
+                      {hours?.isOpen 
+                        ? `${hours.openTime} - ${hours.closeTime}` 
+                        : 'Closed'
+                      }
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            </div>
-          );
-
-        case 'Other':
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                Custom Change Description: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <textarea
-                name="customChange"
-                value={adminData.customChange}
-                onChange={handleAdminInputChange}
-                placeholder="Describe the change you want to make..."
-                rows={3}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  fontFamily: 'inherit',
-                  resize: 'vertical',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-          );
-
-        default:
-          return (
-            <div>
-              <label style={{ 
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Value: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <textarea
-                name="customChange"
-                value={adminData.customChange}
-                onChange={handleAdminInputChange}
-                placeholder="Enter the new value or updated information..."
-                rows={3}
-                style={{ 
-                  width: '100%',
-                  padding: '0.7rem',
-                  border: `2px solid ${colors.lightBlue}`,
-                  borderRadius: '5px',
-                  fontSize: '0.9rem',
-                  fontFamily: 'inherit',
-                  resize: 'vertical',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-          );
+            )}
+          </div>
+        );
+      } catch (error) {
+        return (
+          <div style={{ 
+            margin: '0.5rem 0', 
+            color: colors.mediumGray, 
+            lineHeight: '1.5',
+            backgroundColor: 'white',
+            padding: '0.8rem',
+            borderRadius: '5px',
+            border: '1px solid #e0e0e0',
+            fontFamily: 'monospace',
+            fontSize: '0.9rem'
+          }}>
+            {request.newValue || 'No value provided'}
+          </div>
+        );
       }
-    };
+    } else if (request.fieldToUpdate === 'Business Images') {
+      // Handle image URLs - could be array or JSON string
+      let imageUrls = [];
+      try {
+        if (typeof request.newValue === 'string') {
+          imageUrls = JSON.parse(request.newValue);
+        } else if (Array.isArray(request.newValue)) {
+          imageUrls = request.newValue;
+        }
+      } catch (error) {
+        // If parsing fails, check if it's a simple string
+        if (request.newValue) {
+          imageUrls = [request.newValue];
+        }
+      }
+
+      if (Array.isArray(imageUrls) && imageUrls.length > 0) {
+        return (
+          <div style={{ 
+            backgroundColor: '#f0f8ff',
+            padding: '1rem',
+            borderRadius: '6px',
+            border: '1px solid #b0d4f1',
+            marginTop: '0.5rem'
+          }}>
+            <strong style={{ color: colors.darkNavy, display: 'block', marginBottom: '1rem' }}>
+              📸 Requested Images ({imageUrls.length}) - Preview Only
+            </strong>
+            <div style={{
+              padding: '1rem',
+              backgroundColor: '#fff3cd',
+              borderRadius: '8px',
+              border: '1px solid #ffeaa7',
+              marginBottom: '1rem',
+              fontSize: '0.9rem',
+              color: '#856404'
+            }}>
+              ℹ️ These are user-submitted images for reference. Upload new permanent images below.
+            </div>
+            <div style={{ 
+              display: 'grid', 
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', 
+              gap: '1rem' 
+            }}>
+              {imageUrls.map((imageUrl, index) => (
+                <div key={index} style={{ 
+                  border: '2px solid #ffeaa7', 
+                  borderRadius: '12px', 
+                  overflow: 'hidden',
+                  boxShadow: '0 4px 8px rgba(0,0,0,0.1)' 
+                }}>
+                  <img 
+                    src={imageUrl} 
+                    alt={`Requested Image ${index + 1}`}
+                    style={{ width: '100%', height: '150px', objectFit: 'cover' }}
+                    onError={(e) => {
+                      e.target.style.display = 'none';
+                      e.target.nextSibling.innerHTML = '<p style="padding: 1rem; text-align: center; color: #666;">Image failed to load</p>';
+                    }}
+                  />
+                  <div style={{ padding: '1rem', backgroundColor: '#f8f9fa' }}>
+                    <button
+                      onClick={() => window.open(imageUrl, '_blank')}
+                      style={{
+                        backgroundColor: '#6c757d',
+                        color: 'white',
+                        border: 'none',
+                        padding: '0.5rem 0.7rem',
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                        fontSize: '0.8rem'
+                      }}
+                      title="View in new tab"
+                    >
+                      🔗 View
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      } else {
+        return (
+          <div style={{ 
+            margin: '0.5rem 0', 
+            color: colors.mediumGray, 
+            lineHeight: '1.5',
+            backgroundColor: 'white',
+            padding: '0.8rem',
+            borderRadius: '5px',
+            border: '1px solid #e0e0e0',
+            fontFamily: 'monospace',
+            fontSize: '0.9rem'
+          }}>
+            No images provided
+          </div>
+        );
+      }
+    } else {
+      return (
+        <div style={{ 
+          margin: '0.5rem 0', 
+          color: colors.mediumGray, 
+          lineHeight: '1.5',
+          backgroundColor: 'white',
+          padding: '0.8rem',
+          borderRadius: '5px',
+          border: '1px solid #e0e0e0',
+          fontFamily: 'monospace',
+          fontSize: '0.9rem'
+        }}>
+          {request.newValue || 'No value provided'}
+        </div>
+      );
+    }
+  };
+
+  const renderEditForm = (request) => {
+    switch (request.fieldToUpdate) {
+      case 'Business Name':
+        return (
+          <EditFormField
+            label="New Business Name"
+            field="name"
+            placeholder="Enter new business name"
+            required
+          />
+        );
+
+      case 'About/Description':
+        return (
+          <EditFormField
+            label="New Description"
+            field="about"
+            type="textarea"
+            placeholder="Enter new business description"
+            rows={4}
+            required
+          />
+        );
+
+      case 'Address':
+        return (
+          <EditFormField
+            label="New Address"
+            field="address"
+            type="textarea"
+            placeholder="Enter new business address"
+            rows={3}
+            required
+          />
+        );
+
+      case 'Contact Number':
+        return (
+          <EditFormField
+            label="New Contact Number"
+            field="contact"
+            type="tel"
+            placeholder="712345678"
+            required
+          />
+        );
+
+      case 'WhatsApp Number':
+        return (
+          <EditFormField
+            label="New WhatsApp Number"
+            field="whatsapp"
+            type="tel"
+            placeholder="712345678"
+            required
+          />
+        );
+
+      case 'Email':
+        return (
+          <EditFormField
+            label="New Email"
+            field="email"
+            type="email"
+            placeholder="business@example.com"
+            required
+          />
+        );
+
+      case 'Category':
+        return (
+          <EditFormField
+            label="New Category"
+            field="category"
+            type="select"
+            required
+            options={categories}
+            isLoading={categoriesLoading}
+          />
+        );
+
+      case 'Location':
+        return (
+          <div>
+            <EditFormField
+              label="New Location"
+              field="location"
+              type="select"
+              required
+              options={locations}
+              isLoading={locationsLoading}
+            />
+            <EditFormField
+              label="District"
+              field="district"
+              type="select"
+              required
+              options={districts}
+            />
+          </div>
+        );
+
+      case 'District':
+        return (
+          <EditFormField
+            label="New District"
+            field="district"
+            type="select"
+            required
+            options={districts}
+          />
+        );
+
+      case 'Facebook Page':
+        return (
+          <EditFormField
+            label="New Facebook Page"
+            field="facebook"
+            type="url"
+            placeholder="https://facebook.com/your-page"
+            required
+          />
+        );
+
+      case 'Website':
+        return (
+          <EditFormField
+            label="New Website"
+            field="website"
+            type="url"
+            placeholder="https://your-website.com"
+            required
+          />
+        );
+
+      case 'Location URL':
+        return (
+          <EditFormField
+            label="New Location URL"
+            field="locationUrl"
+            type="url"
+            placeholder="https://maps.google.com/..."
+            required
+          />
+        );
+
+      case 'Operating Hours':
+        return <OperatingHoursEdit />;
+
+      default:
+        return (
+          <EditFormField
+            label="New Value"
+            field="customChange"
+            type="textarea"
+            placeholder="Enter the new value..."
+            required
+          />
+        );
+    }
+  };
+
+  const UpdateRequestCard = ({ request, index }) => {
+    const isProcessing = processingIds.has(request.id);
+    const isExpanded = expandedRequests.has(request.id);
+    const isEditing = editingRequest === request.id;
+    const adminImagesForRequest = adminImages[request.id];
+    const hasAdminImages = adminImagesForRequest && Array.isArray(adminImagesForRequest) && adminImagesForRequest.length > 0;
+
+    // Check if category or location is new
+    const categoryIsNew = !categoriesLoading && request.fieldToUpdate === 'Category' && isNewCategory(request.newValue);
+    const locationIsNew = !locationsLoading && request.fieldToUpdate === 'Location' && (() => {
+      try {
+        const locationData = JSON.parse(request.newValue);
+        return isNewLocation(locationData.location);
+      } catch {
+        return isNewLocation(request.newValue);
+      }
+    })();
     
     return (
       <div style={{ 
         backgroundColor: 'white',
-        padding: '1.5rem',
-        borderRadius: '10px',
-        boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-        marginBottom: '1rem',
-        border: `2px solid ${getStatusColor(request.businessExists)}`
+        padding: '2rem',
+        borderRadius: '15px',
+        boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+        marginBottom: '2rem',
+        border: `3px solid ${request.businessExists ? '#28a745' : '#dc3545'}`,
+        position: 'relative'
       }}>
+        {/* Card Number */}
+        <div style={{
+          position: 'absolute',
+          top: '-15px',
+          left: '20px',
+          backgroundColor: request.businessExists ? '#28a745' : '#dc3545',
+          color: 'white',
+          padding: '0.5rem 1rem',
+          borderRadius: '20px',
+          fontWeight: 'bold',
+          fontSize: '1rem',
+          boxShadow: '0 4px 8px rgba(0,0,0,0.2)'
+        }}>
+          #{index + 1}
+        </div>
+
         {/* Header Section */}
         <div style={{ 
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
-          marginBottom: '1rem',
+          marginBottom: '1.5rem',
+          marginTop: '1rem',
           flexWrap: 'wrap',
           gap: '1rem'
         }}>
           <div>
-            <h3 style={{ color: colors.darkNavy, margin: '0 0 0.5rem 0' }}>
-              {index + 1}. {request.businessName}
+            <h3 style={{ 
+              color: colors.darkNavy, 
+              margin: '0 0 0.5rem 0',
+              fontSize: '1.5rem',
+              fontWeight: 'bold'
+            }}>
+              {request.businessName}
             </h3>
-            <p style={{ margin: '0.25rem 0', color: colors.mediumBlue, fontWeight: 'bold' }}>
-              <strong>Business ID:</strong> {request.businessId}
-            </p>
-            <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
-              <strong>Requested Field:</strong> {request.fieldToUpdate}
-            </p>
-            <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
-              <strong>Submitted:</strong> {formatDate(request.requestedAt)}
-            </p>
+            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{
+                backgroundColor: request.businessExists ? '#d4edda' : '#f8d7da',
+                color: request.businessExists ? '#155724' : '#721c24',
+                padding: '0.3rem 0.8rem',
+                borderRadius: '15px',
+                fontSize: '0.8rem',
+                fontWeight: '500'
+              }}>
+                {request.businessExists ? '✓ Business Found' : '✗ Business Not Found'}
+              </div>
+              <div style={{
+                backgroundColor: '#e8f4ff',
+                color: colors.mediumBlue,
+                padding: '0.3rem 0.8rem',
+                borderRadius: '15px',
+                fontSize: '0.8rem',
+                fontWeight: '500'
+              }}>
+                📅 {formatDate(request.requestedAt)}
+              </div>
+            </div>
+            <div style={{ marginTop: '0.5rem' }}>
+              <strong style={{ color: colors.darkNavy }}>Business ID:</strong> 
+              <span style={{ 
+                marginLeft: '0.5rem',
+                color: colors.mediumBlue,
+                fontWeight: '500'
+              }}>
+                {request.businessId}
+              </span>
+            </div>
+            <div style={{ marginTop: '0.3rem' }}>
+              <strong style={{ color: colors.darkNavy }}>Update Field:</strong> 
+              <span style={{ 
+                marginLeft: '0.5rem',
+                backgroundColor: colors.mediumBlue,
+                color: 'white',
+                padding: '0.2rem 0.6rem',
+                borderRadius: '12px',
+                fontSize: '0.8rem',
+                fontWeight: '500'
+              }}>
+                {request.fieldToUpdate}
+                {(categoryIsNew || locationIsNew) && (
+                  <span style={{
+                    marginLeft: '0.3rem',
+                    backgroundColor: '#ff6b35',
+                    padding: '0.1rem 0.4rem',
+                    borderRadius: '8px',
+                    fontSize: '0.7rem',
+                    animation: 'pulse 2s infinite'
+                  }}>
+                    NEW
+                  </span>
+                )}
+              </span>
+            </div>
           </div>
           
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ 
-              backgroundColor: getStatusColor(request.businessExists),
-              color: 'white',
-              padding: '0.3rem 0.8rem',
-              borderRadius: '15px',
-              fontSize: '0.8rem',
-              fontWeight: 'bold',
-              marginBottom: '0.5rem'
-            }}>
-              {request.businessExists ? '✓ Business Found' : '✗ Business Not Found'}
-            </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexDirection: 'column' }}>
             <button
               onClick={() => toggleRequestExpansion(request.id)}
               style={{ 
                 backgroundColor: colors.mediumBlue,
                 color: 'white',
                 border: 'none',
-                padding: '0.4rem 0.8rem',
-                borderRadius: '5px',
+                padding: '0.5rem 1rem',
+                borderRadius: '6px',
                 cursor: 'pointer',
                 fontSize: '0.8rem',
                 fontWeight: '500'
@@ -1370,10 +1507,29 @@ const UpdateBusinessRequest = () => {
             >
               {isExpanded ? '▲ Collapse' : '▼ View Details'}
             </button>
+            
+            {!isEditing && request.businessExists && (
+              <button
+                onClick={() => startEditing(request)}
+                style={{
+                  backgroundColor: '#6c757d',
+                  color: 'white',
+                  border: 'none',
+                  padding: '0.5rem 1rem',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontSize: '0.8rem',
+                  fontWeight: '500'
+                }}
+                title="Edit update details"
+              >
+                Edit
+              </button>
+            )}
           </div>
         </div>
 
-        {/* User's Change Request */}
+        {/* User's Requested Value */}
         <div style={{ 
           backgroundColor: '#f8f9ff',
           padding: '1rem',
@@ -1384,7 +1540,7 @@ const UpdateBusinessRequest = () => {
           <strong style={{ color: colors.darkNavy, display: 'block', marginBottom: '0.5rem' }}>
             📝 User's Requested Value:
           </strong>
-          {renderRequestedValue()}
+          {renderRequestedValue(request)}
         </div>
 
         {/* Current Value Display */}
@@ -1410,7 +1566,28 @@ const UpdateBusinessRequest = () => {
               fontFamily: 'monospace',
               fontSize: '0.9rem'
             }}>
-              {request.currentValue || 'No current value'}
+              {(() => {
+                const fieldKey = fieldMappings[request.fieldToUpdate];
+                let currentValue = request.businessData[fieldKey];
+                
+                if (request.fieldToUpdate === 'Operating Hours') {
+                  if (request.businessData.Always_Open) {
+                    return 'Always Open (24/7)';
+                  } else if (request.businessData.Operating_Times) {
+                    return JSON.stringify(request.businessData.Operating_Times, null, 2);
+                  } else {
+                    return 'No operating hours set';
+                  }
+                } else if (request.fieldToUpdate === 'Business Images') {
+                  if (Array.isArray(currentValue) && currentValue.length > 0) {
+                    return `${currentValue.length} image(s) currently stored`;
+                  } else {
+                    return 'No images currently stored';
+                  }
+                }
+                
+                return currentValue || 'No current value';
+              })()}
             </div>
           </div>
         )}
@@ -1430,7 +1607,8 @@ const UpdateBusinessRequest = () => {
             <div style={{ 
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
-              gap: '1rem'
+              gap: '1rem',
+              fontSize: '0.9rem'
             }}>
               <div>
                 <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
@@ -1446,13 +1624,10 @@ const UpdateBusinessRequest = () => {
                   <strong>Location:</strong> {request.businessData.location || 'N/A'}
                 </p>
                 <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
-                  <strong>Address:</strong> {request.businessData.address || 'N/A'}
+                  <strong>Contact:</strong> {request.businessData.contact || 'N/A'}
                 </p>
               </div>
               <div>
-                <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
-                  <strong>Contact:</strong> {request.businessData.contact || 'N/A'}
-                </p>
                 <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
                   <strong>Email:</strong> {request.businessData.email || 'N/A'}
                 </p>
@@ -1465,129 +1640,189 @@ const UpdateBusinessRequest = () => {
                 <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
                   <strong>Facebook:</strong> {request.businessData.facebook || 'N/A'}
                 </p>
-              </div>
-            </div>
-            {request.businessData.about && (
-              <div style={{ marginTop: '1rem' }}>
                 <p style={{ margin: '0.25rem 0', color: colors.mediumGray }}>
-                  <strong>About:</strong> {request.businessData.about}
+                  <strong>Images:</strong> {Array.isArray(request.businessData.imageUrl) ? 
+                    `${request.businessData.imageUrl.length} image(s)` : 'None'}
                 </p>
               </div>
-            )}
+            </div>
           </div>
         )}
 
-        {/* Admin Update Section */}
-        {request.businessExists && (
-          <div style={{ 
-            backgroundColor: '#e8f5e8',
-            padding: '1rem',
-            borderRadius: '8px',
-            border: '2px dashed #28a745',
-            marginBottom: '1rem'
+        {/* Edit Mode */}
+        {isEditing && request.businessExists && (
+          <div style={{
+            border: '2px solid #28a745',
+            borderRadius: '12px',
+            padding: '1.5rem',
+            backgroundColor: '#f8fff8',
+            marginBottom: '2rem'
           }}>
-            <strong style={{ color: colors.darkNavy, display: 'block', marginBottom: '1rem' }}>
-              🔧 Admin Update Section:
-            </strong>
-            
-            <div style={{ 
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
-              gap: '1rem',
-              marginBottom: '1rem'
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '1.5rem'
             }}>
-              <div>
-                <label style={{ 
-                  display: 'block',
-                  marginBottom: '0.5rem',
-                  color: colors.darkNavy,
-                  fontWeight: 'bold',
-                  fontSize: '0.9rem'
-                }}>
-                  Field to Update: <span style={{ color: 'red' }}>*</span>
-                </label>
-                <select
-                  name="fieldToUpdate"
-                  value={adminData.fieldToUpdate}
-                  onChange={handleAdminInputChange}
-                  disabled={isProcessing}
-                  style={{ 
-                    width: '100%',
-                    padding: '0.7rem',
-                    border: `2px solid ${colors.lightBlue}`,
-                    borderRadius: '5px',
+              <h4 style={{
+                color: '#28a745',
+                margin: '0',
+                fontSize: '1.2rem',
+                fontWeight: 'bold'
+              }}>
+                Editing Update Details
+              </h4>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  onClick={() => saveEdit(request.id)}
+                  style={{
+                    backgroundColor: '#28a745',
+                    color: 'white',
+                    border: 'none',
+                    padding: '0.5rem 1rem',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
                     fontSize: '0.9rem',
-                    backgroundColor: 'white',
-                    cursor: isProcessing ? 'not-allowed' : 'pointer'
+                    fontWeight: '500'
                   }}
                 >
-                  <option value="">Select field</option>
-                  {Object.keys(fieldMappings).map(field => (
-                    <option key={field} value={field}>{field}</option>
-                  ))}
-                </select>
+                  💾 Save
+                </button>
+                <button
+                  onClick={cancelEditing}
+                  style={{
+                    backgroundColor: '#6c757d',
+                    color: 'white',
+                    border: 'none',
+                    padding: '0.5rem 1rem',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontSize: '0.9rem',
+                    fontWeight: '500'
+                  }}
+                >
+                  Cancel
+                </button>
               </div>
             </div>
 
-            {/* Dynamic form field based on selection */}
-            {renderAdminFormField()}
+            {renderEditForm(request)}
+          </div>
+        )}
+
+        {/* Image Upload Section - For Business Images updates only */}
+        {request.fieldToUpdate === 'Business Images' && request.businessExists && (
+          <div style={{ marginBottom: '2rem' }}>
+            <h4 style={{ color: colors.darkNavy, marginBottom: '1rem' }}>
+              New Business Images (Required) *
+            </h4>
+            <div style={{
+              padding: '1.5rem',
+              border: hasAdminImages ? '2px solid #28a745' : '2px dashed #dc3545',
+              borderRadius: '12px',
+              backgroundColor: hasAdminImages ? '#f8fff8' : '#fff8f8'
+            }}>
+              <div style={{
+                marginBottom: '1rem',
+                padding: '1rem',
+                backgroundColor: hasAdminImages ? '#d4edda' : '#f8d7da',
+                borderRadius: '8px',
+                color: hasAdminImages ? '#155724' : '#721c24',
+                fontSize: '0.9rem',
+                fontWeight: '500'
+              }}>
+                {hasAdminImages ? 
+                  `✅ ${adminImagesForRequest.length} new image(s) uploaded. These will replace the current business images.` :
+                  '⚠️ Required: Upload new images to replace the current business images.'
+                }
+              </div>
+              
+              <ImageUpload
+                images={Array.isArray(adminImages[request.id]) ? adminImages[request.id] : []}
+                setImages={(images) => handleAdminImageChange(request.id, images)}
+                maxImages={5}
+                businessId={request.id}
+              />
+            </div>
           </div>
         )}
 
         {/* Action Buttons */}
-        <div style={{ 
+        <div style={{
           display: 'flex',
           gap: '1rem',
           justifyContent: 'flex-end',
-          marginTop: '1rem',
+          marginTop: '2rem',
+          paddingTop: '1.5rem',
+          borderTop: '2px solid #f0f0f0',
           flexWrap: 'wrap'
         }}>
+          <button
+            onClick={() => handleRejectUpdate(request)}
+            disabled={isProcessing}
+            style={{
+              backgroundColor: isProcessing ? '#cccccc' : '#dc3545',
+              color: 'white',
+              border: 'none',
+              padding: '1rem 2rem',
+              borderRadius: '8px',
+              cursor: isProcessing ? 'not-allowed' : 'pointer',
+              fontWeight: '600',
+              fontSize: '1rem',
+              transition: 'background-color 0.2s'
+            }}
+          >
+            {isProcessing ? '⏳ Processing...' : 'Reject'}
+          </button>
+          
           {request.businessExists ? (
-            <button
-              onClick={() => handleApproveUpdate(request, adminData)}
-              disabled={isProcessing || !validateAdminInput(adminData.fieldToUpdate, adminData)}
-              style={{ 
-                backgroundColor: (isProcessing || !validateAdminInput(adminData.fieldToUpdate, adminData)) ? '#cccccc' : '#28a745',
-                color: 'white',
-                border: 'none',
-                padding: '0.7rem 1.5rem',
-                borderRadius: '5px',
-                cursor: (isProcessing || !validateAdminInput(adminData.fieldToUpdate, adminData)) ? 'not-allowed' : 'pointer',
-                fontWeight: '500',
-                minWidth: '120px'
-              }}
-            >
-              {isProcessing ? 'Updating...' : 'Approve Update'}
-            </button>
+          <button
+            onClick={() => handleApproveUpdate(request)}
+            disabled={
+              isProcessing || 
+              (request.fieldToUpdate === 'Business Images' && !hasAdminImages) ||
+              (categoryIsNew || locationIsNew) // ADD THIS LINE
+            }
+            style={{
+              backgroundColor: isProcessing ? '#cccccc' : 
+                            (request.fieldToUpdate === 'Business Images' && !hasAdminImages) ? '#6c757d' :
+                            (categoryIsNew || locationIsNew) ? '#6c757d' : '#28a745', // ADD THIS CONDITION
+              color: 'white',
+              border: 'none',
+              padding: '1rem 2rem',
+              borderRadius: '8px',
+              cursor: isProcessing || 
+                    (request.fieldToUpdate === 'Business Images' && !hasAdminImages) ||
+                    (categoryIsNew || locationIsNew) ? 'not-allowed' : 'pointer', // ADD THIS CONDITION
+              fontWeight: '600',
+              fontSize: '1rem',
+              transition: 'background-color 0.2s'
+            }}
+            title={
+              (request.fieldToUpdate === 'Business Images' && !hasAdminImages) ? 'Please upload new images first' :
+              (categoryIsNew || locationIsNew) ? `This ${request.fieldToUpdate.toLowerCase()} is new. Please edit the request first.` :
+              'Approve update'
+            }
+          >
+            {isProcessing ? '⏳ Processing...' : 
+            (request.fieldToUpdate === 'Business Images' && !hasAdminImages) ? '📷 Upload Images First' :
+            (categoryIsNew || locationIsNew) ? `Edit ${request.fieldToUpdate} First` : // ADD THIS LINE
+            'Approve Update'}
+          </button>
+
           ) : (
             <div style={{ 
               backgroundColor: '#f8d7da',
               color: '#721c24',
-              padding: '0.7rem 1rem',
-              borderRadius: '5px',
-              fontSize: '0.9rem',
-              fontWeight: '500'
+              padding: '1rem 2rem',
+              borderRadius: '8px',
+              fontSize: '1rem',
+              fontWeight: '500',
+              textAlign: 'center'
             }}>
-              Cannot update: Business not. Not found
+              Cannot update: Business not found
             </div>
           )}
-          
-          <button
-            onClick={() => handleRejectUpdate(request)}
-            disabled={isProcessing}
-            style={{ 
-              backgroundColor: isProcessing ? '#cccccc' : '#dc3545',
-              color: 'white',
-              border: 'none',
-              padding: '0.7rem 1.5rem',
-              borderRadius: '5px',
-              cursor: isProcessing ? 'not-allowed' : 'pointer',
-              fontWeight: '500',
-              minWidth: '100px'
-            }}
-          >
-            {isProcessing ? 'Processing...' : 'Reject'}
-          </button>
         </div>
       </div>
     );
@@ -1595,137 +1830,179 @@ const UpdateBusinessRequest = () => {
 
   if (loading) {
     return (
-      <main style={{ 
-        flex: 1,
-        padding: '3rem',
-        backgroundColor: colors.lightGray,
-        minHeight: '60vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center'
-      }}>
-        <div style={{ textAlign: 'center' }}>
-          <div style={{ 
-            width: '60px',
-            height: '60px',
-            border: `4px solid ${colors.lightBlue}`,
-            borderTop: `4px solid ${colors.mediumBlue}`,
-            borderRadius: '50%',
-            animation: 'spin 1s linear infinite',
-            margin: '0 auto 1rem auto'
-          }}></div>
-          <h2 style={{ color: colors.darkNavy }}>Loading update requests...</h2>
-        </div>
-        <style>
-          {`
-            @keyframes spin {
-              0% { transform: rotate(0deg); }
-              100% { transform: rotate(360deg); }
-            }
-          `}
-        </style>
-      </main>
+      <>
+        <AlertNotification
+          isVisible={alert.isVisible}
+          onClose={closeAlert}
+          type={alert.type}
+          title={alert.title}
+          message={alert.message}
+          duration={alert.duration}
+          position="top-center"
+        />
+        <main style={{
+          flex: 1,
+          padding: '3rem',
+          backgroundColor: colors.lightGray,
+          minHeight: '60vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}>
+          <div style={{ textAlign: 'center' }}>
+            <div style={{
+              width: '60px',
+              height: '60px',
+              border: `4px solid ${colors.lightBlue}`,
+              borderTop: `4px solid ${colors.mediumBlue}`,
+              borderRadius: '50%',
+              animation: 'spin 1s linear infinite',
+              margin: '0 auto 1rem auto'
+            }}></div>
+            <h2 style={{ color: colors.darkNavy, margin: '0' }}>Loading update requests...</h2>
+          </div>
+        </main>
+      </>
     );
   }
 
   return (
     <>
+      {/* Alert Notification */}
+      <AlertNotification
+        isVisible={alert.isVisible}
+        onClose={closeAlert}
+        type={alert.type}
+        title={alert.title}
+        message={alert.message}
+        duration={alert.duration}
+        position="top-center"
+      />
+
       <style>
         {`
           @keyframes spin {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
           }
+          
           @media (max-width: 768px) {
             .update-business-request-main {
               padding: 1.5rem !important;
+            }
+            .update-request-card {
+              padding: 1rem !important;
+            }
+            .business-details-grid {
+              grid-template-columns: 1fr !important;
+            }
+            .action-buttons {
+              flex-direction: column !important;
+            }
+            .action-buttons button {
+              width: 100% !important;
             }
           }
         `}
       </style>
       
-      <main className="update-business-request-main" style={{ 
+      <main className="update-business-request-main" style={{
         flex: 1,
         padding: '3rem',
         backgroundColor: colors.lightGray,
         minHeight: '60vh',
         width: '100%'
       }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
+        <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
           <div style={{ marginBottom: '2rem' }}>
-            <h1 style={{ 
+            <h1 style={{
               color: colors.darkNavy,
               marginBottom: '0.5rem',
-              fontSize: '2rem',
+              fontSize: '2.5rem',
               fontWeight: 'bold'
             }}>
-              Business Update Requests
+              Business Update Requests Dashboard
             </h1>
             <p style={{ 
               color: colors.mediumGray, 
-              fontSize: '1.1rem',
-              marginBottom: '1rem'
+              fontSize: '1.2rem',
+              marginBottom: '2rem',
+              lineHeight: '1.5'
             }}>
-              Review and process business information update requests from users.
-              Select the field and provide the exact new value when approving updates.
+              Review and approve business information update requests from users. 
+              For image updates, upload new permanent images that will replace the current ones.
+              Edit update details before approval if needed.
             </p>
-            <div style={{ 
+            <div style={{
               display: 'flex',
-              gap: '1rem',
-              flexWrap: 'wrap'
+              gap: '1.5rem',
+              flexWrap: 'wrap',
+              alignItems: 'center'
             }}>
-              <div style={{ 
+              <div style={{
                 backgroundColor: colors.mediumBlue,
                 color: 'white',
-                padding: '0.8rem 1.2rem',
-                borderRadius: '8px',
-                fontWeight: '500'
+                padding: '1rem 1.5rem',
+                borderRadius: '12px',
+                fontWeight: '600',
+                fontSize: '1.1rem',
+                boxShadow: '0 4px 12px rgba(0,123,255,0.3)'
               }}>
-                Total Requests: {updateRequests.length}
+                📊 Total Update Requests: {updateRequests.length}
               </div>
-              <div style={{ 
+              <div style={{
                 backgroundColor: '#28a745',
                 color: 'white',
-                padding: '0.8rem 1.2rem',
-                borderRadius: '8px',
-                fontWeight: '500'
+                padding: '1rem 1.5rem',
+                borderRadius: '12px',
+                fontWeight: '600',
+                fontSize: '1.1rem',
+                boxShadow: '0 4px 12px rgba(40,167,69,0.3)'
               }}>
-                Valid: {updateRequests.filter(r => r.businessExists).length}
+                Valid Requests: {updateRequests.filter(r => r.businessExists).length}
               </div>
-              <div style={{ 
+              <div style={{
                 backgroundColor: '#dc3545',
                 color: 'white',
-                padding: '0.8rem 1.2rem',
-                borderRadius: '8px',
-                fontWeight: '500'
+                padding: '1rem 1.5rem',
+                borderRadius: '12px',
+                fontWeight: '600',
+                fontSize: '1.1rem',
+                boxShadow: '0 4px 12px rgba(220,53,69,0.3)'
               }}>
-                Invalid: {updateRequests.filter(r => !r.businessExists).length}
+                Invalid Requests: {updateRequests.filter(r => !r.businessExists).length}
               </div>
             </div>
           </div>
 
           {updateRequests.length === 0 ? (
-            <div style={{ 
+            <div style={{
               backgroundColor: 'white',
-              padding: '3rem',
-              borderRadius: '10px',
+              padding: '4rem',
+              borderRadius: '15px',
               textAlign: 'center',
               color: colors.mediumGray,
-              boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+              boxShadow: '0 8px 25px rgba(0,0,0,0.1)'
             }}>
-              <h3 style={{ marginBottom: '1rem', color: colors.darkNavy }}>
+              <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>📝</div>
+              <h3 style={{ marginBottom: '1rem', color: colors.darkNavy, fontSize: '1.5rem' }}>
                 No Update Requests
               </h3>
-              <p>There are no business update requests waiting for review at the moment.</p>
+              <p style={{ fontSize: '1.1rem' }}>
+                There are no business update requests waiting for review at the moment.
+                New update submissions will appear here for approval.
+              </p>
             </div>
           ) : (
-            updateRequests.map((request, index) => (
-              <UpdateRequestCard
-                key={request.id}
-                request={request}
-                index={index}
-              />
-            ))
+            <div>
+              {updateRequests.map((request, index) => (
+                <UpdateRequestCard
+                  key={request.id}
+                  request={request}
+                  index={index}
+                />
+              ))}
+            </div>
           )}
         </div>
       </main>

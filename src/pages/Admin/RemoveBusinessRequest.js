@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { collection, getDocs, doc, updateDoc, deleteDoc, query, orderBy } from 'firebase/firestore';
 import { db } from '../../configs/FirebaseConfigs.js';
 import { colors } from '../../utils/colors.js';
+import AlertNotification from '../../components/AlertNotification';
 
 const RemoveBusinessRequest = () => {
   const [requests, setRequests] = useState([]);
@@ -11,6 +12,30 @@ const RemoveBusinessRequest = () => {
   const [filter, setFilter] = useState('all'); // all, pending, approved, rejected
   const [searchTerm, setSearchTerm] = useState('');
 
+  // Alert state
+  const [alert, setAlert] = useState({
+    isVisible: false,
+    type: 'success',
+    title: '',
+    message: '',
+    duration: 5000
+  });
+
+  // Alert functions
+  const showAlert = (type, title, message, duration = 5000) => {
+    setAlert({
+      isVisible: true,
+      type,
+      title,
+      message,
+      duration
+    });
+  };
+
+  const closeAlert = () => {
+    setAlert(prev => ({ ...prev, isVisible: false }));
+  };
+
   useEffect(() => {
     fetchRemovalRequests();
   }, []);
@@ -18,7 +43,8 @@ const RemoveBusinessRequest = () => {
   const fetchRemovalRequests = async () => {
     try {
       setLoading(true);
-      const requestsCollection = collection(db, 'RemovalBusinessRequest');
+      // Fetch from the correct collection name as per your requirement
+      const requestsCollection = collection(db, 'Temporary-Remove-Requests');
       const q = query(requestsCollection, orderBy('requestedAt', 'desc'));
       const querySnapshot = await getDocs(q);
       
@@ -30,18 +56,18 @@ const RemoveBusinessRequest = () => {
       setRequests(requestsList);
     } catch (error) {
       console.error('Error fetching removal requests:', error);
-      alert('Error loading removal requests');
+      showAlert('error', 'Loading Error', 'Error loading removal requests. Please refresh the page.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleApproveRemoval = async (requestId, businessDocId, businessId) => {
-    if (!window.confirm('Are you sure you want to PERMANENTLY REMOVE this business? This action cannot be undone!')) {
+  const handleRemoveBusiness = async (requestId, businessDocId, businessId) => {
+    if (!window.confirm(`Are you sure you want to PERMANENTLY REMOVE business "${businessId}" from the system? This action cannot be undone!`)) {
       return;
     }
 
-    setProcessing(prev => ({ ...prev, [requestId]: 'approving' }));
+    setProcessing(prev => ({ ...prev, [requestId]: 'removing' }));
 
     try {
       // First, delete the business from BusinessList collection
@@ -49,42 +75,39 @@ const RemoveBusinessRequest = () => {
         await deleteDoc(doc(db, 'BusinessList', businessDocId));
       }
 
-      // Delete the removal request from RemovalBusinessRequest collection
-      await deleteDoc(doc(db, 'RemovalBusinessRequest', requestId));
+      // Delete the temporary removal request document
+      await deleteDoc(doc(db, 'Temporary-Remove-Requests', requestId));
 
       // Refresh the requests list
       await fetchRemovalRequests();
       
-      alert(`Business ${businessId} has been permanently removed from the system.`);
+      showAlert('success', 'Business Removed', `Business "${businessId}" has been permanently removed from the system.`);
     } catch (error) {
       console.error('Error removing business:', error);
-      alert('Failed to remove business. Please try again.');
+      showAlert('error', 'Removal Failed', 'Failed to remove business. Please try again.');
     } finally {
       setProcessing(prev => ({ ...prev, [requestId]: null }));
     }
   };
 
-  const handleRejectRemoval = async (requestId, businessId) => {
-    const reason = window.prompt('Please provide a reason for rejecting this removal request:');
-    if (!reason) return;
+  const handleRestoreBusiness = async (requestId, businessId) => {
+    if (!window.confirm(`Are you sure you want to RESTORE business "${businessId}"? The business will remain in the system and this request will be dismissed.`)) {
+      return;
+    }
 
-    setProcessing(prev => ({ ...prev, [requestId]: 'rejecting' }));
+    setProcessing(prev => ({ ...prev, [requestId]: 'restoring' }));
 
     try {
-      await updateDoc(doc(db, 'RemovalBusinessRequest', requestId), {
-        status: 'rejected',
-        reviewedBy: 'Admin', // You can get actual admin user here
-        reviewedAt: new Date(),
-        rejectionReason: reason
-      });
+      // Simply delete the temporary removal request (business stays in BusinessList)
+      await deleteDoc(doc(db, 'Temporary-Remove-Requests', requestId));
 
       // Refresh the requests list
       await fetchRemovalRequests();
       
-      alert(`Removal request for ${businessId} has been rejected.`);
+      showAlert('success', 'Business Restored', `Business "${businessId}" has been restored. The removal request has been dismissed.`);
     } catch (error) {
-      console.error('Error rejecting removal request:', error);
-      alert('Failed to reject request. Please try again.');
+      console.error('Error restoring business:', error);
+      showAlert('error', 'Restore Failed', 'Failed to restore business. Please try again.');
     } finally {
       setProcessing(prev => ({ ...prev, [requestId]: null }));
     }
@@ -118,7 +141,7 @@ const RemoveBusinessRequest = () => {
       case 'pending_review':
         return 'Pending Review';
       case 'approved':
-        return 'Approved & Removed';
+        return 'Approved';
       case 'rejected':
         return 'Rejected';
       default:
@@ -147,35 +170,57 @@ const RemoveBusinessRequest = () => {
 
   if (loading) {
     return (
-      <div style={{
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        minHeight: '60vh',
-        fontSize: '1.2rem',
-        color: colors.mediumBlue
-      }}>
+      <>
+        <AlertNotification
+          isVisible={alert.isVisible}
+          onClose={closeAlert}
+          type={alert.type}
+          title={alert.title}
+          message={alert.message}
+          duration={alert.duration}
+          position="top-center"
+        />
         <div style={{
           display: 'flex',
+          justifyContent: 'center',
           alignItems: 'center',
-          gap: '0.5rem'
+          minHeight: '60vh',
+          fontSize: '1.2rem',
+          color: colors.mediumBlue
         }}>
           <div style={{
-            width: '20px',
-            height: '20px',
-            border: '2px solid #f3f3f3',
-            borderTop: '2px solid ' + colors.mediumBlue,
-            borderRadius: '50%',
-            animation: 'spin 1s linear infinite'
-          }}></div>
-          Loading removal requests...
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem'
+          }}>
+            <div style={{
+              width: '20px',
+              height: '20px',
+              border: '2px solid #f3f3f3',
+              borderTop: '2px solid ' + colors.mediumBlue,
+              borderRadius: '50%',
+              animation: 'spin 1s linear infinite'
+            }}></div>
+            Loading removal requests...
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   return (
     <>
+      {/* Alert Notification */}
+      <AlertNotification
+        isVisible={alert.isVisible}
+        onClose={closeAlert}
+        type={alert.type}
+        title={alert.title}
+        message={alert.message}
+        duration={alert.duration}
+        position="top-center"
+      />
+
       <style>
         {`
           @keyframes spin {
@@ -222,7 +267,7 @@ const RemoveBusinessRequest = () => {
               fontWeight: 'bold',
               margin: '0 0 0.5rem 0'
             }}>
-              🗑️ Business Removal Requests
+              Business Removal Requests
             </h1>
             <p style={{
               color: colors.mediumBlue,
@@ -248,8 +293,7 @@ const RemoveBusinessRequest = () => {
             }}>
               {[
                 { key: 'all', label: 'All', count: stats.total },
-                { key: 'pending', label: 'Pending', count: stats.pending },
-                { key: 'rejected', label: 'Rejected', count: stats.rejected }
+                { key: 'pending', label: 'Pending', count: stats.pending }
               ].map(tab => (
                 <button
                   key={tab.key}
@@ -307,15 +351,32 @@ const RemoveBusinessRequest = () => {
                 </p>
               </div>
             ) : (
-              filteredRequests.map(request => (
+              filteredRequests.map((request, index) => (
                 <div key={request.id} className="request-card" style={{
                   backgroundColor: 'white',
                   padding: '2rem',
-                  borderRadius: '10px',
-                  boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-                  border: `3px solid ${getStatusColor(request.status)}`,
-                  position: 'relative'
+                  borderRadius: '15px',
+                  boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+                  border: '3px solid #007bff',
+                  position: 'relative',
+                  marginBottom: '2rem'
                 }}>
+                  {/* Card Number */}
+                  <div style={{
+                    position: 'absolute',
+                    top: '-15px',
+                    left: '20px',
+                    backgroundColor: colors.mediumBlue,
+                    color: 'white',
+                    padding: '0.5rem 1rem',
+                    borderRadius: '20px',
+                    fontWeight: 'bold',
+                    fontSize: '1rem',
+                    boxShadow: '0 4px 8px rgba(0,0,0,0.2)'
+                  }}>
+                    #{index + 1}
+                  </div>
+
                   {/* Status Badge */}
                   <div style={{
                     position: 'absolute',
@@ -332,13 +393,14 @@ const RemoveBusinessRequest = () => {
                   </div>
 
                   {/* Request Header */}
-                  <div style={{ marginBottom: '1.5rem', paddingRight: '120px' }}>
+                  <div style={{ marginBottom: '1.5rem', paddingRight: '120px', marginTop: '1rem' }}>
                     <h3 style={{
                       color: colors.darkNavy,
                       margin: '0 0 0.5rem 0',
-                      fontSize: '1.3rem'
+                      fontSize: '1.5rem',
+                      fontWeight: 'bold'
                     }}>
-                      🗑️ Removal Request for: {request.businessName || 'Unknown Business'}
+                      Removal Request for: {request.businessName || 'Unknown Business'}
                     </h3>
                     <div style={{
                       display: 'flex',
@@ -352,6 +414,20 @@ const RemoveBusinessRequest = () => {
                         <span><strong>Reviewed:</strong> {formatDate(request.reviewedAt)}</span>
                       )}
                     </div>
+                    {request.submissionDate || request.requestDate || request.createdAt ? (
+                      <div style={{
+                        display: 'inline-block',
+                        backgroundColor: '#e8f4ff',
+                        color: colors.mediumBlue,
+                        padding: '0.3rem 0.8rem',
+                        borderRadius: '15px',
+                        fontSize: '0.8rem',
+                        fontWeight: '500',
+                        marginTop: '0.5rem'
+                      }}>
+                        Submitted: {formatDate(request.submissionDate || request.requestDate || request.createdAt)}
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* Business Information */}
@@ -452,31 +528,35 @@ const RemoveBusinessRequest = () => {
                     </div>
                   )}
 
-                  {/* Action Buttons */}
+                  {/* Action Buttons - Only show for pending requests */}
                   {request.status === 'pending_review' && (
                     <div className="action-buttons" style={{
                       display: 'flex',
                       gap: '1rem',
-                      justifyContent: 'flex-end'
+                      justifyContent: 'flex-end',
+                      marginTop: '2rem',
+                      paddingTop: '1.5rem',
+                      borderTop: '2px solid #f0f0f0'
                     }}>
                       <button
-                        onClick={() => handleRejectRemoval(request.id, request.businessId)}
+                        onClick={() => handleRestoreBusiness(request.id, request.businessId)}
                         disabled={processing[request.id]}
                         style={{
-                          padding: '0.8rem 1.5rem',
-                          border: 'none',
-                          borderRadius: '8px',
-                          backgroundColor: processing[request.id] === 'rejecting' ? colors.mediumGray : '#6c757d',
+                          backgroundColor: processing[request.id] === 'restoring' ? colors.mediumGray : '#28a745',
                           color: 'white',
-                          fontWeight: 'bold',
+                          border: 'none',
+                          padding: '1rem 2rem',
+                          borderRadius: '8px',
                           cursor: processing[request.id] ? 'not-allowed' : 'pointer',
-                          transition: 'background-color 0.3s ease',
+                          fontWeight: '600',
+                          fontSize: '1rem',
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '0.5rem'
+                          gap: '0.5rem',
+                          transition: 'background-color 0.2s'
                         }}
                       >
-                        {processing[request.id] === 'rejecting' ? (
+                        {processing[request.id] === 'restoring' ? (
                           <>
                             <div style={{
                               width: '16px',
@@ -486,31 +566,32 @@ const RemoveBusinessRequest = () => {
                               borderRadius: '50%',
                               animation: 'spin 1s linear infinite'
                             }}></div>
-                            Rejecting...
+                            Restoring...
                           </>
                         ) : (
-                          <>❌ Reject Request</>
+                          <>Restore Business</>
                         )}
                       </button>
 
                       <button
-                        onClick={() => handleApproveRemoval(request.id, request.businessDocId, request.businessId)}
+                        onClick={() => handleRemoveBusiness(request.id, request.businessDocId, request.businessId)}
                         disabled={processing[request.id]}
                         style={{
-                          padding: '0.8rem 1.5rem',
-                          border: 'none',
-                          borderRadius: '8px',
-                          backgroundColor: processing[request.id] === 'approving' ? colors.mediumGray : '#dc3545',
+                          backgroundColor: processing[request.id] === 'removing' ? colors.mediumGray : '#dc3545',
                           color: 'white',
-                          fontWeight: 'bold',
+                          border: 'none',
+                          padding: '1rem 2rem',
+                          borderRadius: '8px',
                           cursor: processing[request.id] ? 'not-allowed' : 'pointer',
-                          transition: 'background-color 0.3s ease',
+                          fontWeight: '600',
+                          fontSize: '1rem',
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '0.5rem'
+                          gap: '0.5rem',
+                          transition: 'background-color 0.2s'
                         }}
                       >
-                        {processing[request.id] === 'approving' ? (
+                        {processing[request.id] === 'removing' ? (
                           <>
                             <div style={{
                               width: '16px',
@@ -523,9 +604,26 @@ const RemoveBusinessRequest = () => {
                             Removing...
                           </>
                         ) : (
-                          <>🗑️ Approve & Remove Business</>
+                          <>Remove Permanently</>
                         )}
                       </button>
+                    </div>
+                  )}
+
+                  {/* Show message for non-pending requests */}
+                  {request.status !== 'pending_review' && (
+                    <div style={{
+                      textAlign: 'center',
+                      padding: '1rem',
+                      backgroundColor: '#f8f9fa',
+                      borderRadius: '8px',
+                      color: colors.mediumBlue,
+                      fontStyle: 'italic',
+                      marginTop: '2rem',
+                      paddingTop: '1.5rem',
+                      borderTop: '2px solid #f0f0f0'
+                    }}>
+                      This request has been processed.
                     </div>
                   )}
                 </div>
