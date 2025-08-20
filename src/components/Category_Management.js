@@ -2,7 +2,6 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, doc, deleteDoc, addDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../configs/FirebaseConfigs';
-import { uploadImageToCloudinary } from '../configs/CloudinaryConfig';
 import { colors } from '../utils/colors';
 
 const CategoryManagement = ({ isOpen, onClose }) => {
@@ -13,14 +12,11 @@ const CategoryManagement = ({ isOpen, onClose }) => {
   const [editingCategory, setEditingCategory] = useState(null);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryImageUrl, setNewCategoryImageUrl] = useState('');
-  const [newCategoryImageFile, setNewCategoryImageFile] = useState(null);
-  const [uploadingCategoryImage, setUploadingCategoryImage] = useState(false);
   const [processingCategory, setProcessingCategory] = useState(false);
   
   // Edit form states
   const [editCategoryName, setEditCategoryName] = useState('');
   const [editCategoryImageUrl, setEditCategoryImageUrl] = useState('');
-  const [editCategoryImageFile, setEditCategoryImageFile] = useState(null);
   const [deletingCategoryId, setDeletingCategoryId] = useState(null);
 
   useEffect(() => {
@@ -59,8 +55,8 @@ const CategoryManagement = ({ isOpen, onClose }) => {
       return;
     }
 
-    if (!newCategoryImageUrl.trim() && !newCategoryImageFile) {
-      alert('Please provide either an image URL or upload an image file');
+    if (!newCategoryImageUrl.trim()) {
+      alert('Please provide an image URL');
       return;
     }
 
@@ -68,18 +64,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
 
     try {
       let finalImageUrl = newCategoryImageUrl.trim();
-
-      // If user uploaded a file, upload to Cloudinary
-      if (newCategoryImageFile) {
-        setUploadingCategoryImage(true);
-        const uploadResult = await uploadImageToCloudinary(newCategoryImageFile, 'category-images');
-        
-        if (uploadResult.success) {
-          finalImageUrl = uploadResult.url;
-        } else {
-          throw new Error(uploadResult.error || 'Failed to upload image');
-        }
-      }
 
       // Add to Category collection with correct field mapping
       const categoryCollection = collection(db, 'Category');
@@ -96,13 +80,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
       // Reset form
       setNewCategoryName('');
       setNewCategoryImageUrl('');
-      setNewCategoryImageFile(null);
-      
-      // Clear file input
-      const fileInput = document.querySelector('input[type="file"][accept*="image"]');
-      if (fileInput) {
-        fileInput.value = '';
-      }
       
       // Refresh categories
       await fetchCategories();
@@ -112,7 +89,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
       alert(`Error adding category: ${error.message}`);
     } finally {
       setProcessingCategory(false);
-      setUploadingCategoryImage(false);
     }
   };
 
@@ -121,7 +97,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
     setEditingCategory(category.id);
     setEditCategoryName(category.name || 'Unknown Category');
     setEditCategoryImageUrl(category.icon || '');
-    setEditCategoryImageFile(null);
   };
 
   const cancelEditCategory = () => {
@@ -129,15 +104,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
     setEditingCategory(null);
     setEditCategoryName('');
     setEditCategoryImageUrl('');
-    setEditCategoryImageFile(null);
-    
-    // Clear any file inputs in edit mode
-    const editFileInputs = document.querySelectorAll('input[type="file"]');
-    editFileInputs.forEach(input => {
-      if (input.getAttribute('data-edit-mode') === 'true') {
-        input.value = '';
-      }
-    });
   };
 
   const saveEditCategory = async (categoryId) => {
@@ -148,8 +114,8 @@ const CategoryManagement = ({ isOpen, onClose }) => {
       return;
     }
 
-    if (!editCategoryImageUrl.trim() && !editCategoryImageFile) {
-      alert('Image URL or file is required');
+    if (!editCategoryImageUrl.trim()) {
+      alert('Image URL is required');
       return;
     }
 
@@ -157,20 +123,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
 
     try {
       let finalImageUrl = editCategoryImageUrl.trim();
-
-      // If user uploaded a new file, upload to Cloudinary
-      if (editCategoryImageFile) {
-        setUploadingCategoryImage(true);
-        console.log('Uploading new image file...');
-        const uploadResult = await uploadImageToCloudinary(editCategoryImageFile, 'category-images');
-        
-        if (uploadResult.success) {
-          finalImageUrl = uploadResult.url;
-          console.log('Image uploaded successfully:', finalImageUrl);
-        } else {
-          throw new Error(uploadResult.error || 'Failed to upload image');
-        }
-      }
 
       const categoryDocRef = doc(db, 'Category', categoryId);
       const updateData = {
@@ -194,7 +146,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
       alert(`Error updating category: ${error.message}`);
     } finally {
       setProcessingCategory(false);
-      setUploadingCategoryImage(false);
     }
   };
 
@@ -234,61 +185,13 @@ const CategoryManagement = ({ isOpen, onClose }) => {
     }
   };
 
-  const validateImageFile = (file) => {
-    const maxSize = 5 * 1024 * 1024; // 5MB
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png'];
-    
-    if (!allowedTypes.includes(file.type)) {
-      return 'Please select a valid image file (JPEG, JPG, or PNG)';
-    }
-    
-    if (file.size > maxSize) {
-      return 'File size must be less than 5MB';
-    }
-    
-    return null;
-  };
-
-  const handleCategoryImageFileChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const validationError = validateImageFile(file);
-    if (validationError) {
-      alert(validationError);
-      e.target.value = '';
-      return;
-    }
-
-    setNewCategoryImageFile(file);
-    setNewCategoryImageUrl(''); // Clear URL input when file is selected
-  };
-
-  const handleEditCategoryImageFileChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const validationError = validateImageFile(file);
-    if (validationError) {
-      alert(validationError);
-      e.target.value = '';
-      return;
-    }
-
-    console.log('Edit file selected:', file.name);
-    setEditCategoryImageFile(file);
-    setEditCategoryImageUrl(''); // Clear URL input when file is selected
-  };
-
   const handleClose = () => {
     // Reset all states when closing
     setEditingCategory(null);
     setNewCategoryName('');
     setNewCategoryImageUrl('');
-    setNewCategoryImageFile(null);
     setEditCategoryName('');
     setEditCategoryImageUrl('');
-    setEditCategoryImageFile(null);
     setActiveTab('view');
     onClose();
   };
@@ -549,14 +452,6 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   value={editCategoryImageUrl}
                                   onChange={(e) => {
                                     setEditCategoryImageUrl(e.target.value);
-                                    if (e.target.value) {
-                                      setEditCategoryImageFile(null);
-                                      // Clear file input
-                                      const fileInput = document.querySelector(`input[type="file"][data-category-id="${category.id}"]`);
-                                      if (fileInput) {
-                                        fileInput.value = '';
-                                      }
-                                    }
                                   }}
                                   style={{
                                     width: '100%',
@@ -566,52 +461,12 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                     fontSize: '0.9rem',
                                     marginBottom: '0.5rem',
                                     outline: 'none',
-                                    opacity: editCategoryImageFile ? 0.5 : 1,
                                     transition: 'all 0.2s ease'
                                   }}
                                   onFocus={(e) => e.target.style.borderColor = colors.mediumBlue}
                                   onBlur={(e) => e.target.style.borderColor = '#ddd'}
                                   placeholder="https://example.com/image.jpg"
-                                  disabled={!!editCategoryImageFile}
                                 />
-
-                                <div style={{ textAlign: 'center', fontSize: '0.8rem', color: colors.mediumGray, margin: '0.5rem 0' }}>
-                                  OR
-                                </div>
-
-                                {/* File Upload */}
-                                <input
-                                  type="file"
-                                  accept="image/jpeg,image/jpg,image/png"
-                                  onChange={handleEditCategoryImageFileChange}
-                                  disabled={!!editCategoryImageUrl}
-                                  data-category-id={category.id}
-                                  data-edit-mode="true"
-                                  style={{
-                                    width: '100%',
-                                    padding: '0.5rem',
-                                    border: '2px dashed #ddd',
-                                    borderRadius: '8px',
-                                    backgroundColor: 'white',
-                                    cursor: editCategoryImageUrl ? 'not-allowed' : 'pointer',
-                                    opacity: editCategoryImageUrl ? 0.5 : 1,
-                                    fontSize: '0.9rem'
-                                  }}
-                                />
-
-                                {editCategoryImageFile && (
-                                  <div style={{
-                                    marginTop: '0.5rem',
-                                    padding: '0.8rem',
-                                    backgroundColor: '#e7f3ff',
-                                    borderRadius: '8px',
-                                    border: '2px solid #007bff'
-                                  }}>
-                                    <p style={{ margin: 0, fontSize: '0.9rem', color: colors.darkNavy, fontWeight: '500' }}>
-                                      📁 Selected: {editCategoryImageFile.name}
-                                    </p>
-                                  </div>
-                                )}
                               </div>
                             </div>
                           ) : (
@@ -657,14 +512,14 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                             <>
                               <button
                                 onClick={() => saveEditCategory(category.id)}
-                                disabled={processingCategory || uploadingCategoryImage || !editCategoryName.trim() || (!editCategoryImageUrl.trim() && !editCategoryImageFile)}
+                                disabled={processingCategory || !editCategoryName.trim() || !editCategoryImageUrl.trim()}
                                 style={{
-                                  backgroundColor: (processingCategory || uploadingCategoryImage) ? '#cccccc' : '#28a745',
+                                  backgroundColor: (processingCategory) ? '#cccccc' : '#28a745',
                                   color: 'white',
                                   border: 'none',
                                   padding: '0.8rem 1.2rem',
                                   borderRadius: '8px',
-                                  cursor: (processingCategory || uploadingCategoryImage) ? 'not-allowed' : 'pointer',
+                                  cursor: (processingCategory) ? 'not-allowed' : 'pointer',
                                   fontSize: '0.9rem',
                                   fontWeight: '500',
                                   display: 'flex',
@@ -674,9 +529,9 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   justifyContent: 'center'
                                 }}
                               >
-                                {processingCategory || uploadingCategoryImage ? (
+                                {processingCategory ? (
                                   <>
-                                    <div style={{
+                                    <div style={{ 
                                       width: '16px',
                                       height: '16px',
                                       border: '2px solid #ffffff',
@@ -684,7 +539,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                       borderRadius: '50%',
                                       animation: 'spin 1s linear infinite'
                                     }}></div>
-                                    {uploadingCategoryImage ? 'Uploading...' : 'Saving...'}
+                                    {'Saving...'}
                                   </>
                                 ) : (
                                   <>
@@ -775,7 +630,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                               >
                                 {deletingCategoryId === category.id ? (
                                   <>
-                                    <div style={{
+                                    <div style={{ 
                                       width: '16px',
                                       height: '16px',
                                       border: '2px solid #ffffff',
@@ -870,7 +725,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                       fontSize: '1rem',
                       textAlign: 'center'
                     }}>
-                      Category Image * (Choose one option)
+                      Category Image *
                     </label>
 
                     {/* Image URL Input */}
@@ -882,121 +737,32 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                         color: colors.mediumGray,
                         fontWeight: '500'
                       }}>
-                        🔗 Option 1: Image URL
+                        🔗 Image URL
                       </label>
                       <input
                         type="url"
                         value={newCategoryImageUrl}
                         onChange={(e) => {
                           setNewCategoryImageUrl(e.target.value);
-                          if (e.target.value) {
-                            setNewCategoryImageFile(null);
-                            // Clear file input
-                            const fileInput = document.querySelector('input[type="file"][data-add-mode="true"]');
-                            if (fileInput) {
-                              fileInput.value = '';
-                            }
-                          }
                         }}
                         placeholder="https://example.com/category-image.jpg"
-                        disabled={!!newCategoryImageFile}
                         style={{
                           width: '100%',
                           padding: '1rem',
                           border: `2px solid ${colors.lightBlue}`,
                           borderRadius: '10px',
                           fontSize: '0.95rem',
-                          opacity: newCategoryImageFile ? 0.5 : 1,
                           outline: 'none',
                           transition: 'all 0.2s ease'
                         }}
-                        onFocus={(e) => !newCategoryImageFile && (e.target.style.borderColor = colors.mediumBlue)}
-                        onBlur={(e) => !newCategoryImageFile && (e.target.style.borderColor = colors.lightBlue)}
+                        onFocus={(e) => e.target.style.borderColor = colors.mediumBlue}
+                        onBlur={(e) => e.target.style.borderColor = colors.lightBlue}
                       />
-                    </div>
-
-                    <div style={{
-                      textAlign: 'center',
-                      color: colors.mediumGray,
-                      fontWeight: 'bold',
-                      margin: '1rem 0',
-                      fontSize: '1.1rem'
-                    }}>
-                      OR
-                    </div>
-
-                    {/* File Upload */}
-                    <div>
-                      <label style={{
-                        display: 'block',
-                        marginBottom: '0.8rem',
-                        fontSize: '0.95rem',
-                        color: colors.mediumGray,
-                        fontWeight: '500'
-                      }}>
-                        📁 Option 2: Upload Image File
-                      </label>
-                      <div style={{ position: 'relative' }}>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/jpg,image/png"
-                          onChange={handleCategoryImageFileChange}
-                          disabled={uploadingCategoryImage || !!newCategoryImageUrl}
-                          data-add-mode="true"
-                          style={{
-                            width: '100%',
-                            padding: '1rem',
-                            border: '2px dashed #007bff',
-                            borderRadius: '10px',
-                            backgroundColor: 'white',
-                            cursor: (uploadingCategoryImage || newCategoryImageUrl) ? 'not-allowed' : 'pointer',
-                            opacity: (uploadingCategoryImage || newCategoryImageUrl) ? 0.5 : 1,
-                            fontSize: '0.95rem',
-                            transition: 'all 0.2s ease'
-                          }}
-                          onMouseOver={(e) => {
-                            if (!uploadingCategoryImage && !newCategoryImageUrl) {
-                              e.target.style.backgroundColor = '#f0f8ff';
-                            }
-                          }}
-                          onMouseOut={(e) => {
-                            if (!uploadingCategoryImage && !newCategoryImageUrl) {
-                              e.target.style.backgroundColor = 'white';
-                            }
-                          }}
-                        />
-                      </div>
-                      <p style={{
-                        fontSize: '0.85rem',
-                        color: colors.mediumGray,
-                        margin: '0.8rem 0 0 0',
-                        fontStyle: 'italic',
-                        textAlign: 'center'
-                      }}>
-                        Supported formats: JPEG, JPG, PNG • Maximum size: 5MB
-                      </p>
-                      
-                      {newCategoryImageFile && (
-                        <div style={{
-                          marginTop: '1rem',
-                          padding: '1rem',
-                          backgroundColor: '#e7f3ff',
-                          borderRadius: '10px',
-                          border: '2px solid #007bff'
-                        }}>
-                          <p style={{ margin: 0, fontSize: '0.95rem', color: colors.darkNavy, fontWeight: '600' }}>
-                            📁 Selected File: {newCategoryImageFile.name}
-                          </p>
-                          <p style={{ margin: '0.3rem 0 0 0', fontSize: '0.8rem', color: colors.mediumGray }}>
-                            Size: {(newCategoryImageFile.size / (1024 * 1024)).toFixed(2)} MB
-                          </p>
-                        </div>
-                      )}
                     </div>
                   </div>
 
                   {/* Preview Section */}
-                  {(newCategoryImageUrl || newCategoryImageFile) && newCategoryName && (
+                  {newCategoryImageUrl && newCategoryName && (
                     <div style={{
                       border: '2px solid #28a745',
                       borderRadius: '15px',
@@ -1019,7 +785,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                         justifyContent: 'center'
                       }}>
                         <img
-                          src={newCategoryImageFile ? URL.createObjectURL(newCategoryImageFile) : newCategoryImageUrl}
+                          src={newCategoryImageUrl}
                           alt="Category Preview"
                           style={{
                             width: '60px',
@@ -1049,14 +815,14 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                   <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
                     <button
                       onClick={handleAddCategory}
-                      disabled={processingCategory || uploadingCategoryImage || !newCategoryName.trim() || (!newCategoryImageUrl.trim() && !newCategoryImageFile)}
+                      disabled={processingCategory || !newCategoryName.trim() || !newCategoryImageUrl.trim()}
                       style={{
-                        backgroundColor: (processingCategory || uploadingCategoryImage) ? '#cccccc' : '#28a745',
+                        backgroundColor: (processingCategory) ? '#cccccc' : '#28a745',
                         color: 'white',
                         border: 'none',
                         padding: '1.2rem 3rem',
                         borderRadius: '15px',
-                        cursor: (processingCategory || uploadingCategoryImage) ? 'not-allowed' : 'pointer',
+                        cursor: (processingCategory) ? 'not-allowed' : 'pointer',
                         fontSize: '1.1rem',
                         fontWeight: '600',
                         display: 'flex',
@@ -1066,16 +832,16 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                         minWidth: '200px',
                         justifyContent: 'center',
                         transition: 'all 0.2s ease',
-                        boxShadow: (processingCategory || uploadingCategoryImage) ? 'none' : '0 4px 12px rgba(40, 167, 69, 0.3)'
+                        boxShadow: (processingCategory) ? 'none' : '0 4px 12px rgba(40, 167, 69, 0.3)'
                       }}
                       onMouseOver={(e) => {
-                        if (!processingCategory && !uploadingCategoryImage) {
+                        if (!processingCategory) {
                           e.target.style.backgroundColor = '#218838';
                           e.target.style.transform = 'translateY(-2px)';
                         }
                       }}
                       onMouseOut={(e) => {
-                        if (!processingCategory && !uploadingCategoryImage) {
+                        if (!processingCategory) {
                           e.target.style.backgroundColor = '#28a745';
                           e.target.style.transform = 'translateY(0)';
                         }
@@ -1083,7 +849,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                     >
                       {processingCategory ? (
                         <>
-                          <div style={{
+                          <div style={{ 
                             width: '20px',
                             height: '20px',
                             border: '3px solid #ffffff',
@@ -1091,7 +857,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                             borderRadius: '50%',
                             animation: 'spin 1s linear infinite'
                           }}></div>
-                          {uploadingCategoryImage ? 'Uploading Image...' : 'Adding Category...'}
+                          {'Adding Category...'}
                         </>
                       ) : (
                         <>
@@ -1115,9 +881,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                       </p>
                       <ul style={{ margin: '0.5rem 0 0 1rem', paddingLeft: '1rem' }}>
                         <li>Category name is required</li>
-                        <li>Either image URL or file upload is required</li>
-                        <li>Image files must be JPEG, JPG, or PNG format</li>
-                        <li>Maximum file size: 5MB</li>
+                        <li>Image URL is required</li>
                       </ul>
                     </div>
                   </div>

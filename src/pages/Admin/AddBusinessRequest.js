@@ -2,15 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, addDoc, deleteDoc, doc, query, orderBy } from 'firebase/firestore';
 import { db } from './../../configs/FirebaseConfigs';
-import { uploadImageToCloudinary, deleteImageFromCloudinary } from '../../configs/CloudinaryConfig';
 import { colors } from '../../utils/colors';
 
 const AddBusinessRequest = () => {
   const [temporaryBusinesses, setTemporaryBusinesses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [processingIds, setProcessingIds] = useState(new Set());
-  const [uploadingImages, setUploadingImages] = useState(new Set());
-  const [businessImages, setBusinessImages] = useState({});
 
   useEffect(() => {
     fetchTemporaryBusinesses();
@@ -102,100 +99,6 @@ const AddBusinessRequest = () => {
     }
   };
 
-  // Validate image file
-  const validateImageFile = (file) => {
-    const maxSize = 5 * 1024 * 1024; // 5MB
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png'];
-    
-    if (!allowedTypes.includes(file.type)) {
-      return 'Please select a valid image file (JPEG, JPG, or PNG)';
-    }
-    
-    if (file.size > maxSize) {
-      return 'File size must be less than 5MB';
-    }
-    
-    return null;
-  };
-
-  // Handle image upload for a specific business
-  const handleImageUpload = async (businessId, file) => {
-    if (!file) return;
-    
-    // Validate file
-    const validationError = validateImageFile(file);
-    if (validationError) {
-      alert(validationError);
-      return;
-    }
-    
-    setUploadingImages(prev => new Set([...prev, businessId]));
-    
-    try {
-      // Upload to Cloudinary using your existing config
-      const result = await uploadImageToCloudinary(file, 'admin-business-images');
-      
-      if (result.success) {
-        // Store the uploaded image data
-        setBusinessImages(prev => ({
-          ...prev,
-          [businessId]: {
-            id: `admin-${Date.now()}`,
-            name: file.name,
-            size: file.size,
-            url: result.url,
-            publicId: result.publicId,
-            width: result.width,
-            height: result.height,
-            format: result.format
-          }
-        }));
-        
-        alert('Image uploaded successfully!');
-      } else {
-        console.error('Upload failed:', result.error);
-        alert(`Upload failed: ${result.error || 'Unknown error'}`);
-      }
-    } catch (error) {
-      console.error('Error uploading image:', error);
-      alert('Error uploading image. Please try again.');
-    } finally {
-      setUploadingImages(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(businessId);
-        return newSet;
-      });
-    }
-  };
-
-  // Remove uploaded image for a business
-  const removeUploadedImage = async (businessId) => {
-    const imageData = businessImages[businessId];
-    if (!imageData) return;
-
-    try {
-      // Delete from Cloudinary
-      if (imageData.publicId) {
-        const deleteResult = await deleteImageFromCloudinary(imageData.publicId);
-        if (!deleteResult.success) {
-          console.error('Failed to delete from Cloudinary:', deleteResult.error);
-          alert('Failed to delete image from cloud storage');
-          return;
-        }
-      }
-
-      // Remove from local state
-      setBusinessImages(prev => {
-        const newImages = { ...prev };
-        delete newImages[businessId];
-        return newImages;
-      });
-    } catch (error) {
-      console.error('Error removing image:', error);
-      alert('Error removing image');
-    }
-  };
-
   const handleAddToPermanent = async (tempBusiness) => {
     if (processingIds.has(tempBusiness.id)) return;
     
@@ -206,9 +109,6 @@ const AddBusinessRequest = () => {
       const businessId = await generateBusinessId();
       
       console.log('Adding business with ID:', businessId);
-      
-      // Get the uploaded image for this business (if any)
-      const uploadedImage = businessImages[tempBusiness.id];
       
       // Prepare permanent business data
       const permanentBusinessData = {
@@ -235,15 +135,6 @@ const AddBusinessRequest = () => {
         ...(tempBusiness.businessImages && tempBusiness.businessImages.length > 0 && {
           businessImages: tempBusiness.businessImages
         }),
-        // Add only the image URL if admin uploaded an image
-        ...(uploadedImage && {
-          imageUrl: uploadedImage.url,
-          adminUploadedImage: {
-            url: uploadedImage.url,
-            name: uploadedImage.name,
-            publicId: uploadedImage.publicId
-          }
-        })
       };
 
       // Add to BusinessList collection
@@ -256,13 +147,6 @@ const AddBusinessRequest = () => {
       await deleteDoc(doc(db, 'TemporaryBusinessDetails', tempBusiness.id));
       
       console.log('Removed from temporary collection');
-      
-      // Clean up the uploaded image from local state
-      setBusinessImages(prev => {
-        const newImages = { ...prev };
-        delete newImages[tempBusiness.id];
-        return newImages;
-      });
       
       alert(`Business "${tempBusiness.name}" added successfully with ID: ${businessId}`);
       
@@ -286,11 +170,6 @@ const AddBusinessRequest = () => {
       setProcessingIds(prev => new Set([...prev, tempBusinessId]));
       
       try {
-        // Delete any uploaded admin image first
-        if (businessImages[tempBusinessId]) {
-          await removeUploadedImage(tempBusinessId);
-        }
-        
         // Remove from TemporaryBusinessDetails
         await deleteDoc(doc(db, 'TemporaryBusinessDetails', tempBusinessId));
         
@@ -320,14 +199,6 @@ const AddBusinessRequest = () => {
     }
   };
 
-  const formatFileSize = (bytes) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  };
-
   const downloadImage = async (imageUrl, imageName) => {
     try {
       const response = await fetch(imageUrl);
@@ -347,8 +218,6 @@ const AddBusinessRequest = () => {
   };
 
   const BusinessRequestCard = ({ business }) => {
-    const uploadedImage = businessImages[business.id];
-    const isUploading = uploadingImages.has(business.id);
     const isProcessing = processingIds.has(business.id);
     
     return (
@@ -430,112 +299,6 @@ const AddBusinessRequest = () => {
           )}
         </div>
 
-        {/* Admin Image Upload Section */}
-        <div style={{ 
-          marginBottom: '1rem', 
-          padding: '1rem', 
-          backgroundColor: '#f8f9fa', 
-          borderRadius: '8px', 
-          border: '2px dashed #007bff' 
-        }}>
-          <strong style={{ color: colors.darkNavy, display: 'block', marginBottom: '0.5rem' }}>
-            📸 Admin Image Upload (Optional):
-          </strong>
-          
-          {!uploadedImage ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <input
-                type="file"
-                accept="image/jpeg,image/jpg,image/png"
-                onChange={(e) => {
-                  const file = e.target.files[0];
-                  if (file) {
-                    handleImageUpload(business.id, file);
-                  }
-                }}
-                disabled={isUploading || isProcessing}
-                style={{
-                  padding: '0.5rem',
-                  border: '1px solid #ddd',
-                  borderRadius: '4px',
-                  backgroundColor: 'white',
-                  cursor: (isUploading || isProcessing) ? 'not-allowed' : 'pointer'
-                }}
-              />
-              <p style={{ 
-                fontSize: '0.8rem', 
-                color: colors.mediumGray, 
-                margin: '0',
-                fontStyle: 'italic' 
-              }}>
-                Upload one additional image for this business (JPEG, JPG, PNG - Max 5MB)
-              </p>
-              {isUploading && (
-                <div style={{ 
-                  color: colors.mediumBlue, 
-                  fontStyle: 'italic',
-                  fontSize: '0.9rem'
-                }}>
-                  🔄 Uploading image...
-                </div>
-              )}
-            </div>
-          ) : (
-            <div style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: '1rem',
-              padding: '0.5rem',
-              backgroundColor: 'white',
-              borderRadius: '6px',
-              border: '2px solid #28a745'
-            }}>
-              <div style={{ position: 'relative' }}>
-                <img 
-                  src={uploadedImage.url} 
-                  alt="Admin uploaded"
-                  style={{ 
-                    width: '120px', 
-                    height: '80px', 
-                    objectFit: 'cover', 
-                    borderRadius: '6px'
-                  }}
-                />
-              </div>
-              <div style={{ flex: 1 }}>
-                <p style={{ margin: '0', color: '#28a745', fontWeight: 'bold', fontSize: '0.9rem' }}>
-                  ✓ Image uploaded successfully!
-                </p>
-                <p style={{ margin: '0.25rem 0', fontSize: '0.8rem', color: colors.mediumGray }}>
-                  <strong>{uploadedImage.name}</strong>
-                </p>
-                <p style={{ margin: '0.25rem 0', fontSize: '0.8rem', color: colors.mediumGray }}>
-                  Size: {formatFileSize(uploadedImage.size)} | 
-                  {uploadedImage.width} × {uploadedImage.height}px | 
-                  {uploadedImage.format?.toUpperCase()}
-                </p>
-              </div>
-              <button
-                onClick={() => removeUploadedImage(business.id)}
-                disabled={isProcessing}
-                style={{
-                  backgroundColor: isProcessing ? '#cccccc' : '#dc3545',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '4px',
-                  padding: '0.5rem 1rem',
-                  cursor: isProcessing ? 'not-allowed' : 'pointer',
-                  fontSize: '0.8rem',
-                  fontWeight: '500'
-                }}
-                title="Remove uploaded image"
-              >
-                Remove
-              </button>
-            </div>
-          )}
-        </div>
-
         {/* Original Business Images */}
         {business.businessImages && business.businessImages.length > 0 && (
           <div style={{ marginBottom: '1rem' }}>
@@ -582,14 +345,14 @@ const AddBusinessRequest = () => {
         }}>
           <button
             onClick={() => handleAddToPermanent(business)}
-            disabled={isProcessing || isUploading}
+            disabled={isProcessing}
             style={{
-              backgroundColor: (isProcessing || isUploading) ? '#cccccc' : '#28a745',
+              backgroundColor: (isProcessing) ? '#cccccc' : '#28a745',
               color: 'white',
               border: 'none',
               padding: '0.7rem 1.5rem',
               borderRadius: '5px',
-              cursor: (isProcessing || isUploading) ? 'not-allowed' : 'pointer',
+              cursor: (isProcessing) ? 'not-allowed' : 'pointer',
               fontWeight: '500'
             }}
           >
@@ -597,14 +360,14 @@ const AddBusinessRequest = () => {
           </button>
           <button
             onClick={() => handleRejectTemporary(business.id, business.name)}
-            disabled={isProcessing || isUploading}
+            disabled={isProcessing}
             style={{
-              backgroundColor: (isProcessing || isUploading) ? '#cccccc' : '#dc3545',
+              backgroundColor: (isProcessing) ? '#cccccc' : '#dc3545',
               color: 'white',
               border: 'none',
               padding: '0.7rem 1.5rem',
               borderRadius: '5px',
-              cursor: (isProcessing || isUploading) ? 'not-allowed' : 'pointer',
+              cursor: (isProcessing) ? 'not-allowed' : 'pointer',
               fontWeight: '500'
             }}
           >
@@ -668,7 +431,6 @@ const AddBusinessRequest = () => {
               marginBottom: '1rem'
             }}>
               Review and approve new business submissions from the temporary collection.
-              You can optionally upload an additional image for each business before approving.
             </p>
             <div style={{
               display: 'flex',

@@ -3,8 +3,6 @@ import React, { useState, useEffect } from 'react';
 import { collection, getDocs, deleteDoc, doc, query, where, updateDoc, orderBy, addDoc } from 'firebase/firestore';
 import { db } from '../../configs/FirebaseConfigs';
 import { colors } from '../../utils/colors';
-import { uploadImageToCloudinary, deleteImageFromCloudinary } from '../../configs/CloudinaryConfig';
-import ImageUpload from '../../components/ImageUpload';
 
 const UpdateBusinessRequest = () => {
   const [updateRequests, setUpdateRequests] = useState([]);
@@ -32,7 +30,6 @@ const UpdateBusinessRequest = () => {
     'Website': 'website',
     'Location URL': 'locationUrl',
     'Operating Hours': 'operatingTimes',
-    'Business Images': 'imageUrl',
     'Other': 'other'
   };
 
@@ -183,7 +180,7 @@ const UpdateBusinessRequest = () => {
       case 'Facebook Page':
       case 'Website':
       case 'Location URL':
-        const urlField = fieldToUpdate === 'Facebook Page' ? 'newFacebook' : 
+        const urlField = fieldToUpdate === 'Facebook Page' ? 'newFacebook' :
                         fieldToUpdate === 'Website' ? 'newWebsite' : 'newLocationUrl';
         if (!adminData[urlField]) return false;
         const urlRegex = /^https?:\/\/.+/;
@@ -192,9 +189,6 @@ const UpdateBusinessRequest = () => {
       case 'Operating Hours':
         if (adminData.alwaysOpen) return true;
         return Object.values(adminData.operatingHours || {}).some(day => day.isOpen);
-      
-      case 'Business Images':
-        return adminData.businessImages && adminData.businessImages.length > 0;
       
       default:
         return adminData.customChange && adminData.customChange.trim();
@@ -332,15 +326,6 @@ const UpdateBusinessRequest = () => {
           alwaysOpen: adminData.alwaysOpen,
           operatingTimes: adminData.alwaysOpen ? null : adminData.operatingHours
         });
-        break;
-      
-      case 'Business Images':
-        // For business images, we'll update the imageUrl field with the new image URL
-        if (adminData.businessImages && adminData.businessImages.length > 0) {
-          updateData.imageUrl = adminData.businessImages[0].url; // Use first image as primary
-          updateData.businessImages = adminData.businessImages; // Store all images
-          newValue = adminData.businessImages[0].url;
-        }
         break;
       
       default:
@@ -541,39 +526,6 @@ const UpdateBusinessRequest = () => {
     }
   };
 
-  // Helper function to parse requested images
-  const parseImageRequest = (newValue) => {
-    try {
-      if (typeof newValue === 'string') {
-        const parsed = JSON.parse(newValue);
-        return Array.isArray(parsed) ? parsed : [parsed];
-      }
-      return Array.isArray(newValue) ? newValue : [newValue];
-    } catch (error) {
-      // If it's a simple URL string
-      return typeof newValue === 'string' ? [{ url: newValue }] : [];
-    }
-  };
-
-  // Helper function to download image
-  const downloadImage = async (imageUrl, filename) => {
-    try {
-      const response = await fetch(imageUrl);
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename || 'business-image.jpg';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Error downloading image:', error);
-      alert('Error downloading image');
-    }
-  };
-
   const UpdateRequestCard = ({ request, index }) => {
     const [adminData, setAdminData] = useState(() => {
       // Initialize adminData based on the request
@@ -593,7 +545,6 @@ const UpdateBusinessRequest = () => {
         newLocation: '',
         customLocation: '',
         newDistrict: '',
-        businessImages: [],
         alwaysOpen: false,
         operatingHours: {
           sunday: { isOpen: false, openTime: '', closeTime: '' },
@@ -624,10 +575,6 @@ const UpdateBusinessRequest = () => {
     const requestedLocationData = request.fieldToUpdate === 'Location' ? 
       parseLocationRequest(request.newValue) : null;
 
-    // Parse requested images if it's a business images request
-    const requestedImages = request.fieldToUpdate === 'Business Images' ? 
-      parseImageRequest(request.newValue) : [];
-
     const handleAdminInputChange = (e) => {
       const { name, value } = e.target;
       
@@ -651,13 +598,6 @@ const UpdateBusinessRequest = () => {
           [name]: value
         }));
       }
-    };
-
-    const handleImagesChange = (newImages) => {
-      setAdminData(prev => ({
-        ...prev,
-        businessImages: newImages
-      }));
     };
 
     const handleAlwaysOpenToggle = () => {
@@ -696,75 +636,9 @@ const UpdateBusinessRequest = () => {
     };
 
     const renderRequestedValue = () => {
-      if (request.fieldToUpdate === 'Business Images' && requestedImages.length > 0) {
+      if (request.fieldToUpdate === 'Location' && requestedLocationData) {
         return (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-            gap: '1rem',
-            marginTop: '0.5rem'
-          }}>
-            {requestedImages.map((image, index) => (
-              <div key={index} style={{
-                position: 'relative',
-                border: '2px solid #e0e0e0',
-                borderRadius: '8px',
-                overflow: 'hidden',
-                backgroundColor: 'white'
-              }}>
-                <img
-                  src={image.url || image}
-                  alt={`Requested image ${index + 1}`}
-                  style={{
-                    width: '100%',
-                    height: '120px',
-                    objectFit: 'cover',
-                    display: 'block'
-                  }}
-                  onError={(e) => {
-                    e.target.style.display = 'none';
-                    e.target.nextSibling.style.display = 'flex';
-                  }}
-                />
-                <div style={{
-                  display: 'none',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  height: '120px',
-                  backgroundColor: '#f5f5f5',
-                  color: '#666',
-                  fontSize: '0.8rem'
-                }}>
-                  Image not available
-                </div>
-                <button
-                  onClick={() => downloadImage(image.url || image, `business-image-${index + 1}.jpg`)}
-                  style={{
-                    position: 'absolute',
-                    top: '5px',
-                    right: '5px',
-                    backgroundColor: 'rgba(0,0,0,0.7)',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '4px',
-                    padding: '4px 8px',
-                    fontSize: '0.7rem',
-                    cursor: 'pointer',
-                    opacity: '0.8',
-                    transition: 'opacity 0.2s'
-                  }}
-                  onMouseEnter={(e) => e.target.style.opacity = '1'}
-                  onMouseLeave={(e) => e.target.style.opacity = '0.8'}
-                >
-                  ⬇ Download
-                </button>
-              </div>
-            ))}
-          </div>
-        );
-      } else if (request.fieldToUpdate === 'Location' && requestedLocationData) {
-        return (
-          <div style={{
+          <div style={{ 
             backgroundColor: '#f0f8ff',
             padding: '1rem',
             borderRadius: '6px',
@@ -779,7 +653,7 @@ const UpdateBusinessRequest = () => {
               gap: '0.5rem'
             }}>
               <strong style={{ color: colors.darkNavy }}>📍 Requested Location:</strong> 
-              <span style={{
+              <span style={{ 
                 backgroundColor: '#e3f2fd',
                 color: '#1976d2',
                 padding: '0.2rem 0.6rem',
@@ -798,7 +672,7 @@ const UpdateBusinessRequest = () => {
                 gap: '0.5rem'
               }}>
                 <strong style={{ color: colors.darkNavy }}>🏛️ Requested District:</strong>
-                <span style={{
+                <span style={{ 
                   backgroundColor: '#e8f5e8',
                   color: '#388e3c',
                   padding: '0.2rem 0.6rem',
@@ -848,7 +722,7 @@ const UpdateBusinessRequest = () => {
         case 'Business Name':
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -863,7 +737,7 @@ const UpdateBusinessRequest = () => {
                 value={adminData.newBusinessName}
                 onChange={handleAdminInputChange}
                 placeholder="Enter new business name"
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -879,7 +753,7 @@ const UpdateBusinessRequest = () => {
           const wordCount = adminData.newAbout ? adminData.newAbout.trim().split(/\s+/).length : 0;
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -894,7 +768,7 @@ const UpdateBusinessRequest = () => {
                 onChange={handleAdminInputChange}
                 placeholder="Enter new business description"
                 rows={4}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -919,7 +793,7 @@ const UpdateBusinessRequest = () => {
         case 'Address':
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -934,7 +808,7 @@ const UpdateBusinessRequest = () => {
                 onChange={handleAdminInputChange}
                 placeholder="Enter new business address"
                 rows={3}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -954,7 +828,7 @@ const UpdateBusinessRequest = () => {
           const placeholder = adminData.fieldToUpdate === 'Contact Number' ? '712345678' : '712345678';
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -964,7 +838,7 @@ const UpdateBusinessRequest = () => {
                 New {adminData.fieldToUpdate}: <span style={{ color: 'red' }}>*</span>
               </label>
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <span style={{
+                <span style={{ 
                   color: colors.darkNavy,
                   fontWeight: '500',
                   fontSize: '0.9rem',
@@ -979,7 +853,7 @@ const UpdateBusinessRequest = () => {
                   onChange={handleAdminInputChange}
                   placeholder={placeholder}
                   maxLength="9"
-                  style={{
+                  style={{ 
                     flex: 1,
                     padding: '0.7rem',
                     border: `2px solid ${colors.lightBlue}`,
@@ -988,7 +862,7 @@ const UpdateBusinessRequest = () => {
                     boxSizing: 'border-box'
                   }}
                 />
-                <small style={{
+                <small style={{ 
                   marginLeft: '0.5rem',
                   color: colors.mediumBlue,
                   fontSize: '0.8rem'
@@ -1002,7 +876,7 @@ const UpdateBusinessRequest = () => {
         case 'Email':
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -1017,7 +891,7 @@ const UpdateBusinessRequest = () => {
                 value={adminData.newEmail}
                 onChange={handleAdminInputChange}
                 placeholder="business@example.com"
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -1032,7 +906,7 @@ const UpdateBusinessRequest = () => {
         case 'Category':
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -1045,7 +919,7 @@ const UpdateBusinessRequest = () => {
                 name="newCategory"
                 value={adminData.newCategory}
                 onChange={handleAdminInputChange}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -1072,7 +946,7 @@ const UpdateBusinessRequest = () => {
                   value={adminData.customCategory}
                   onChange={handleAdminInputChange}
                   placeholder="Please specify the business category"
-                  style={{
+                  style={{ 
                     width: '100%',
                     padding: '0.7rem',
                     border: `2px solid ${colors.lightBlue}`,
@@ -1089,7 +963,7 @@ const UpdateBusinessRequest = () => {
           return (
             <div>
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{
+                <label style={{ 
                   display: 'block',
                   marginBottom: '0.5rem',
                   color: colors.darkNavy,
@@ -1102,7 +976,7 @@ const UpdateBusinessRequest = () => {
                   name="newLocation"
                   value={adminData.newLocation}
                   onChange={handleAdminInputChange}
-                  style={{
+                  style={{ 
                     width: '100%',
                     padding: '0.7rem',
                     border: `2px solid ${colors.lightBlue}`,
@@ -1129,7 +1003,7 @@ const UpdateBusinessRequest = () => {
                     value={adminData.customLocation}
                     onChange={handleAdminInputChange}
                     placeholder="Please specify the business location"
-                    style={{
+                    style={{ 
                       width: '100%',
                       padding: '0.7rem',
                       border: `2px solid ${colors.lightBlue}`,
@@ -1142,7 +1016,7 @@ const UpdateBusinessRequest = () => {
               </div>
 
               <div>
-                <label style={{
+                <label style={{ 
                   display: 'block',
                   marginBottom: '0.5rem',
                   color: colors.darkNavy,
@@ -1155,7 +1029,7 @@ const UpdateBusinessRequest = () => {
                   name="newDistrict"
                   value={adminData.newDistrict}
                   onChange={handleAdminInputChange}
-                  style={{
+                  style={{ 
                     width: '100%',
                     padding: '0.7rem',
                     border: `2px solid ${colors.lightBlue}`,
@@ -1179,7 +1053,7 @@ const UpdateBusinessRequest = () => {
         case 'District':
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -1192,7 +1066,7 @@ const UpdateBusinessRequest = () => {
                 name="newDistrict"
                 value={adminData.newDistrict}
                 onChange={handleAdminInputChange}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -1215,7 +1089,7 @@ const UpdateBusinessRequest = () => {
         case 'Facebook Page':
         case 'Website':
         case 'Location URL':
-          const urlFieldName = adminData.fieldToUpdate === 'Facebook Page' ? 'newFacebook' : 
+          const urlFieldName = adminData.fieldToUpdate === 'Facebook Page' ? 'newFacebook' :
                               adminData.fieldToUpdate === 'Website' ? 'newWebsite' : 'newLocationUrl';
           const urlPlaceholder = adminData.fieldToUpdate === 'Facebook Page' ? 'https://facebook.com/your-page' :
                                  adminData.fieldToUpdate === 'Website' ? 'https://your-website.com' :
@@ -1223,7 +1097,7 @@ const UpdateBusinessRequest = () => {
           
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -1238,7 +1112,7 @@ const UpdateBusinessRequest = () => {
                 value={adminData[urlFieldName]}
                 onChange={handleAdminInputChange}
                 placeholder={urlPlaceholder}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -1253,7 +1127,7 @@ const UpdateBusinessRequest = () => {
         case 'Operating Hours':
           return (
             <div>
-              <h4 style={{
+              <h4 style={{ 
                 color: colors.darkNavy,
                 marginBottom: '1rem',
                 fontSize: '1rem',
@@ -1263,14 +1137,14 @@ const UpdateBusinessRequest = () => {
               </h4>
               
               {/* Always Open Option */}
-              <div style={{
+              <div style={{ 
                 marginBottom: '1rem',
                 padding: '0.8rem',
                 border: `2px solid ${adminData.alwaysOpen ? colors.mediumBlue : colors.lightBlue}`,
                 borderRadius: '6px',
                 backgroundColor: adminData.alwaysOpen ? '#e8f4ff' : '#f8f9ff'
               }}>
-                <label style={{
+                <label style={{ 
                   display: 'flex',
                   alignItems: 'center',
                   cursor: 'pointer',
@@ -1282,7 +1156,7 @@ const UpdateBusinessRequest = () => {
                     type="checkbox"
                     checked={adminData.alwaysOpen}
                     onChange={handleAlwaysOpenToggle}
-                    style={{
+                    style={{ 
                       marginRight: '0.5rem',
                       transform: 'scale(1.2)'
                     }}
@@ -1292,17 +1166,17 @@ const UpdateBusinessRequest = () => {
               </div>
 
               {/* Day-wise Schedule */}
-              <div style={{
+              <div style={{ 
                 opacity: adminData.alwaysOpen ? 0.5 : 1,
                 pointerEvents: adminData.alwaysOpen ? 'none' : 'auto',
                 transition: 'opacity 0.3s ease'
               }}>
-                <div style={{
+                <div style={{ 
                   display: 'grid',
                   gap: '0.8rem'
                 }}>
                   {daysOfWeek.map(({ key, label }) => (
-                    <div key={key} style={{
+                    <div key={key} style={{ 
                       display: 'grid',
                       gridTemplateColumns: '100px 1fr 1fr',
                       gap: '0.8rem',
@@ -1312,7 +1186,7 @@ const UpdateBusinessRequest = () => {
                       borderRadius: '6px',
                       backgroundColor: adminData.operatingHours[key].isOpen ? '#f8f9ff' : '#f5f5f5'
                     }}>
-                      <label style={{
+                      <label style={{ 
                         display: 'flex',
                         alignItems: 'center',
                         cursor: 'pointer',
@@ -1324,7 +1198,7 @@ const UpdateBusinessRequest = () => {
                           checked={adminData.operatingHours[key].isOpen}
                           onChange={() => handleDayToggle(key)}
                           disabled={adminData.alwaysOpen}
-                          style={{
+                          style={{ 
                             marginRight: '0.4rem',
                             transform: 'scale(1.1)'
                           }}
@@ -1337,7 +1211,7 @@ const UpdateBusinessRequest = () => {
                         value={adminData.operatingHours[key].openTime}
                         onChange={(e) => handleTimeChange(key, 'openTime', e.target.value)}
                         disabled={!adminData.operatingHours[key].isOpen || adminData.alwaysOpen}
-                        style={{
+                        style={{ 
                           width: '100%',
                           padding: '0.5rem',
                           border: `1px solid ${colors.lightBlue}`,
@@ -1353,7 +1227,7 @@ const UpdateBusinessRequest = () => {
                         value={adminData.operatingHours[key].closeTime}
                         onChange={(e) => handleTimeChange(key, 'closeTime', e.target.value)}
                         disabled={!adminData.operatingHours[key].isOpen || adminData.alwaysOpen}
-                        style={{
+                        style={{ 
                           width: '100%',
                           padding: '0.5rem',
                           border: `1px solid ${colors.lightBlue}`,
@@ -1370,40 +1244,10 @@ const UpdateBusinessRequest = () => {
             </div>
           );
 
-        case 'Business Images':
-          return (
-            <div>
-              <label style={{
-                display: 'block',
-                marginBottom: '0.5rem',
-                color: colors.darkNavy,
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}>
-                New Business Images: <span style={{ color: 'red' }}>*</span>
-              </label>
-              <ImageUpload
-                onImagesChange={handleImagesChange}
-                currentImages={adminData.businessImages}
-                maxImages={5}
-                disabled={isProcessing}
-              />
-              <small style={{
-                display: 'block',
-                marginTop: '0.5rem',
-                color: colors.mediumBlue,
-                fontSize: '0.8rem',
-                fontStyle: 'italic'
-              }}>
-                Upload new business images. The first image will be used as the primary image.
-              </small>
-            </div>
-          );
-
         case 'Other':
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -1418,7 +1262,7 @@ const UpdateBusinessRequest = () => {
                 onChange={handleAdminInputChange}
                 placeholder="Describe the change you want to make..."
                 rows={3}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -1435,7 +1279,7 @@ const UpdateBusinessRequest = () => {
         default:
           return (
             <div>
-              <label style={{
+              <label style={{ 
                 display: 'block',
                 marginBottom: '0.5rem',
                 color: colors.darkNavy,
@@ -1450,7 +1294,7 @@ const UpdateBusinessRequest = () => {
                 onChange={handleAdminInputChange}
                 placeholder="Enter the new value or updated information..."
                 rows={3}
-                style={{
+                style={{ 
                   width: '100%',
                   padding: '0.7rem',
                   border: `2px solid ${colors.lightBlue}`,
@@ -1467,7 +1311,7 @@ const UpdateBusinessRequest = () => {
     };
     
     return (
-      <div style={{
+      <div style={{ 
         backgroundColor: 'white',
         padding: '1.5rem',
         borderRadius: '10px',
@@ -1476,7 +1320,7 @@ const UpdateBusinessRequest = () => {
         border: `2px solid ${getStatusColor(request.businessExists)}`
       }}>
         {/* Header Section */}
-        <div style={{
+        <div style={{ 
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
@@ -1500,7 +1344,7 @@ const UpdateBusinessRequest = () => {
           </div>
           
           <div style={{ textAlign: 'right' }}>
-            <div style={{
+            <div style={{ 
               backgroundColor: getStatusColor(request.businessExists),
               color: 'white',
               padding: '0.3rem 0.8rem',
@@ -1513,7 +1357,7 @@ const UpdateBusinessRequest = () => {
             </div>
             <button
               onClick={() => toggleRequestExpansion(request.id)}
-              style={{
+              style={{ 
                 backgroundColor: colors.mediumBlue,
                 color: 'white',
                 border: 'none',
@@ -1530,7 +1374,7 @@ const UpdateBusinessRequest = () => {
         </div>
 
         {/* User's Change Request */}
-        <div style={{
+        <div style={{ 
           backgroundColor: '#f8f9ff',
           padding: '1rem',
           borderRadius: '8px',
@@ -1545,7 +1389,7 @@ const UpdateBusinessRequest = () => {
 
         {/* Current Value Display */}
         {request.businessData && (
-          <div style={{
+          <div style={{ 
             backgroundColor: '#f0f8ff',
             padding: '1rem',
             borderRadius: '8px',
@@ -1573,7 +1417,7 @@ const UpdateBusinessRequest = () => {
 
         {/* Expanded Business Details */}
         {isExpanded && request.businessData && (
-          <div style={{
+          <div style={{ 
             backgroundColor: '#fff8e1',
             padding: '1rem',
             borderRadius: '8px',
@@ -1583,7 +1427,7 @@ const UpdateBusinessRequest = () => {
             <strong style={{ color: colors.darkNavy, display: 'block', marginBottom: '1rem' }}>
               📋 Complete Business Information:
             </strong>
-            <div style={{
+            <div style={{ 
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
               gap: '1rem'
@@ -1635,7 +1479,7 @@ const UpdateBusinessRequest = () => {
 
         {/* Admin Update Section */}
         {request.businessExists && (
-          <div style={{
+          <div style={{ 
             backgroundColor: '#e8f5e8',
             padding: '1rem',
             borderRadius: '8px',
@@ -1646,14 +1490,14 @@ const UpdateBusinessRequest = () => {
               🔧 Admin Update Section:
             </strong>
             
-            <div style={{
+            <div style={{ 
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
               gap: '1rem',
               marginBottom: '1rem'
             }}>
               <div>
-                <label style={{
+                <label style={{ 
                   display: 'block',
                   marginBottom: '0.5rem',
                   color: colors.darkNavy,
@@ -1667,7 +1511,7 @@ const UpdateBusinessRequest = () => {
                   value={adminData.fieldToUpdate}
                   onChange={handleAdminInputChange}
                   disabled={isProcessing}
-                  style={{
+                  style={{ 
                     width: '100%',
                     padding: '0.7rem',
                     border: `2px solid ${colors.lightBlue}`,
@@ -1691,7 +1535,7 @@ const UpdateBusinessRequest = () => {
         )}
 
         {/* Action Buttons */}
-        <div style={{
+        <div style={{ 
           display: 'flex',
           gap: '1rem',
           justifyContent: 'flex-end',
@@ -1702,7 +1546,7 @@ const UpdateBusinessRequest = () => {
             <button
               onClick={() => handleApproveUpdate(request, adminData)}
               disabled={isProcessing || !validateAdminInput(adminData.fieldToUpdate, adminData)}
-              style={{
+              style={{ 
                 backgroundColor: (isProcessing || !validateAdminInput(adminData.fieldToUpdate, adminData)) ? '#cccccc' : '#28a745',
                 color: 'white',
                 border: 'none',
@@ -1716,7 +1560,7 @@ const UpdateBusinessRequest = () => {
               {isProcessing ? 'Updating...' : 'Approve Update'}
             </button>
           ) : (
-            <div style={{
+            <div style={{ 
               backgroundColor: '#f8d7da',
               color: '#721c24',
               padding: '0.7rem 1rem',
@@ -1724,14 +1568,14 @@ const UpdateBusinessRequest = () => {
               fontSize: '0.9rem',
               fontWeight: '500'
             }}>
-              Cannot update: Business not found
+              Cannot update: Business not. Not found
             </div>
           )}
           
           <button
             onClick={() => handleRejectUpdate(request)}
             disabled={isProcessing}
-            style={{
+            style={{ 
               backgroundColor: isProcessing ? '#cccccc' : '#dc3545',
               color: 'white',
               border: 'none',
@@ -1751,7 +1595,7 @@ const UpdateBusinessRequest = () => {
 
   if (loading) {
     return (
-      <main style={{
+      <main style={{ 
         flex: 1,
         padding: '3rem',
         backgroundColor: colors.lightGray,
@@ -1761,7 +1605,7 @@ const UpdateBusinessRequest = () => {
         justifyContent: 'center'
       }}>
         <div style={{ textAlign: 'center' }}>
-          <div style={{
+          <div style={{ 
             width: '60px',
             height: '60px',
             border: `4px solid ${colors.lightBlue}`,
@@ -1800,7 +1644,7 @@ const UpdateBusinessRequest = () => {
         `}
       </style>
       
-      <main className="update-business-request-main" style={{
+      <main className="update-business-request-main" style={{ 
         flex: 1,
         padding: '3rem',
         backgroundColor: colors.lightGray,
@@ -1809,7 +1653,7 @@ const UpdateBusinessRequest = () => {
       }}>
         <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
           <div style={{ marginBottom: '2rem' }}>
-            <h1 style={{
+            <h1 style={{ 
               color: colors.darkNavy,
               marginBottom: '0.5rem',
               fontSize: '2rem',
@@ -1825,12 +1669,12 @@ const UpdateBusinessRequest = () => {
               Review and process business information update requests from users.
               Select the field and provide the exact new value when approving updates.
             </p>
-            <div style={{
+            <div style={{ 
               display: 'flex',
               gap: '1rem',
               flexWrap: 'wrap'
             }}>
-              <div style={{
+              <div style={{ 
                 backgroundColor: colors.mediumBlue,
                 color: 'white',
                 padding: '0.8rem 1.2rem',
@@ -1839,7 +1683,7 @@ const UpdateBusinessRequest = () => {
               }}>
                 Total Requests: {updateRequests.length}
               </div>
-              <div style={{
+              <div style={{ 
                 backgroundColor: '#28a745',
                 color: 'white',
                 padding: '0.8rem 1.2rem',
@@ -1848,7 +1692,7 @@ const UpdateBusinessRequest = () => {
               }}>
                 Valid: {updateRequests.filter(r => r.businessExists).length}
               </div>
-              <div style={{
+              <div style={{ 
                 backgroundColor: '#dc3545',
                 color: 'white',
                 padding: '0.8rem 1.2rem',
@@ -1861,7 +1705,7 @@ const UpdateBusinessRequest = () => {
           </div>
 
           {updateRequests.length === 0 ? (
-            <div style={{
+            <div style={{ 
               backgroundColor: 'white',
               padding: '3rem',
               borderRadius: '10px',
