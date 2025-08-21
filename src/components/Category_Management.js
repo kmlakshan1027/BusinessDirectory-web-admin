@@ -13,6 +13,8 @@ const CategoryManagement = ({ isOpen, onClose }) => {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryImageUrl, setNewCategoryImageUrl] = useState('');
   const [processingCategory, setProcessingCategory] = useState(false);
+  const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'list'
+  const [searchTerm, setSearchTerm] = useState('');
   
   // Edit form states
   const [editCategoryName, setEditCategoryName] = useState('');
@@ -36,8 +38,8 @@ const CategoryManagement = ({ isOpen, onClose }) => {
         ...doc.data()
       }));
 
-      // Sort categories alphabetically by name
-      categoriesData.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      // Sort categories by id
+      categoriesData.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
       
       setCategoryData(categoriesData);
       console.log('Categories loaded:', categoriesData);
@@ -81,8 +83,9 @@ const CategoryManagement = ({ isOpen, onClose }) => {
       setNewCategoryName('');
       setNewCategoryImageUrl('');
       
-      // Refresh categories
+      // Refresh categories and switch to view tab
       await fetchCategories();
+      setActiveTab('view');
       
     } catch (error) {
       console.error('Error adding category:', error);
@@ -153,7 +156,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
     console.log('Attempting to delete category:', categoryId, categoryName);
 
     const isConfirmed = window.confirm(
-      `Are you sure you want to permanently delete the category "${categoryName}"?\n\nThis action cannot be undone.`
+      `Are you sure you want to permanently delete the category "${categoryName}"?\n\nThis action cannot be undone and may affect businesses using this category.`
     );
 
     if (!isConfirmed) {
@@ -185,6 +188,17 @@ const CategoryManagement = ({ isOpen, onClose }) => {
     }
   };
 
+  const formatDate = (dateString) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString.toDate ? dateString.toDate() : dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  };
+
   const handleClose = () => {
     // Reset all states when closing
     setEditingCategory(null);
@@ -193,10 +207,16 @@ const CategoryManagement = ({ isOpen, onClose }) => {
     setEditCategoryName('');
     setEditCategoryImageUrl('');
     setActiveTab('view');
+    setViewMode('grid');
+    setSearchTerm('');
     onClose();
   };
 
   if (!isOpen) return null;
+
+  const filteredCategories = categoryData.filter(category =>
+    (category.name || '').toLowerCase().includes(searchTerm.toLowerCase())
+  );
 
   return (
     <>
@@ -205,6 +225,22 @@ const CategoryManagement = ({ isOpen, onClose }) => {
           @keyframes spin {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
+          }
+          .category-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 1rem;
+          }
+          .category-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.8rem;
+          }
+          @media (max-width: 768px) {
+            .category-grid {
+              grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+              gap: 1rem;
+            }
           }
         `}
       </style>
@@ -225,7 +261,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
         <div style={{
           backgroundColor: 'white',
           borderRadius: '15px',
-          maxWidth: '900px',
+          maxWidth: '1200px',
           width: '100%',
           maxHeight: '90vh',
           overflow: 'auto',
@@ -243,7 +279,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
             backgroundColor: 'white',
             zIndex: 1
           }}>
-            <h2 style={{ color: colors.darkNavy, margin: 0 }}>
+            <h2 style={{ color: colors.darkNavy, margin: 0, fontSize: '1.5rem', fontWeight: '600' }}>
               Category Management
             </h2>
             <button
@@ -255,7 +291,8 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                 cursor: 'pointer',
                 color: colors.mediumGray,
                 padding: '0.5rem',
-                borderRadius: '50%'
+                borderRadius: '50%',
+                transition: 'background-color 0.2s ease'
               }}
               onMouseOver={(e) => e.target.style.backgroundColor = '#f0f0f0'}
               onMouseOut={(e) => e.target.style.backgroundColor = 'transparent'}
@@ -284,7 +321,8 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                 cursor: 'pointer',
                 fontWeight: activeTab === 'view' ? 'bold' : 'normal',
                 borderBottom: activeTab === 'view' ? `3px solid ${colors.mediumBlue}` : 'none',
-                transition: 'all 0.2s ease'
+                transition: 'all 0.2s ease',
+                fontSize: '0.95rem'
               }}
             >
               View Categories ({categoryData.length})
@@ -300,82 +338,219 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                 cursor: 'pointer',
                 fontWeight: activeTab === 'add' ? 'bold' : 'normal',
                 borderBottom: activeTab === 'add' ? `3px solid ${colors.mediumBlue}` : 'none',
-                transition: 'all 0.2s ease'
+                transition: 'all 0.2s ease',
+                fontSize: '0.95rem'
               }}
             >
               Add New Category
             </button>
           </div>
 
+          {/* Controls for View Tab */}
+          {activeTab === 'view' && (
+            <div style={{
+              padding: '1rem 1.5rem',
+              borderBottom: '1px solid #e0e0e0',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '1rem',
+              position: 'sticky',
+              top: '124px',
+              backgroundColor: 'white',
+              zIndex: 1
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                {/* View Mode Toggle */}
+                <div style={{ display: 'flex', border: '2px solid #ddd', borderRadius: '8px' }}>
+                  <button
+                    onClick={() => setViewMode('grid')}
+                    style={{
+                      padding: '0.5rem 1rem',
+                      border: 'none',
+                      backgroundColor: viewMode === 'grid' ? colors.mediumBlue : 'white',
+                      color: viewMode === 'grid' ? 'white' : colors.darkNavy,
+                      cursor: 'pointer',
+                      borderRadius: '6px 0 0 6px',
+                      fontSize: '0.9rem',
+                      fontWeight: '500'
+                    }}
+                  >
+                    🔲 Grid
+                  </button>
+                  <button
+                    onClick={() => setViewMode('list')}
+                    style={{
+                      padding: '0.5rem 1rem',
+                      border: 'none',
+                      backgroundColor: viewMode === 'list' ? colors.mediumBlue : 'white',
+                      color: viewMode === 'list' ? 'white' : colors.darkNavy,
+                      cursor: 'pointer',
+                      borderRadius: '0 6px 6px 0',
+                      fontSize: '0.9rem',
+                      fontWeight: '500'
+                    }}
+                  >
+                    📋 List
+                  </button>
+                </div>
+
+                {/* Search Input */}
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <span style={{ position: 'absolute', left: '12px', fontSize: '1rem', color: '#aaa' }}>
+                    🔍
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="Search by category name..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    style={{
+                      width: '300px',
+                      padding: '0.6rem 1rem 0.6rem 2.5rem',
+                      border: '2px solid #ddd',
+                      borderRadius: '8px',
+                      fontSize: '0.9rem',
+                      outline: 'none',
+                      transition: 'all 0.2s ease',
+                    }}
+                    onFocus={(e) => e.target.style.borderColor = colors.mediumBlue}
+                    onBlur={(e) => e.target.style.borderColor = '#ddd'}
+                  />
+                </div>
+              </div>
+
+              {/* Stats */}
+              <div style={{ fontSize: '0.9rem', color: colors.mediumGray, fontWeight: '500' }}>
+                📊 {categoryData.length} {categoryData.length === 1 ? 'Category' : 'Categories'}
+              </div>
+            </div>
+          )}
+
           {/* Modal Content */}
           <div style={{ padding: '1.5rem' }}>
             {activeTab === 'view' && (
               <div>
                 {loadingCategories ? (
-                  <div style={{ textAlign: 'center', padding: '2rem' }}>
+                  <div style={{ textAlign: 'center', padding: '3rem' }}>
                     <div style={{
-                      width: '40px',
-                      height: '40px',
+                      width: '50px',
+                      height: '50px',
                       border: '4px solid #f3f3f3',
                       borderTop: '4px solid ' + colors.mediumBlue,
                       borderRadius: '50%',
                       animation: 'spin 1s linear infinite',
                       margin: '0 auto 1rem'
                     }}></div>
-                    <p style={{ color: colors.mediumGray }}>Loading categories...</p>
+                    <p style={{ color: colors.mediumGray, fontSize: '1.1rem' }}>Loading categories...</p>
                   </div>
-                ) : categoryData.length === 0 ? (
+                ) : filteredCategories.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '3rem', color: colors.mediumGray }}>
-                    <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>📂</div>
-                    <h3 style={{ color: colors.darkNavy, marginBottom: '1rem' }}>No Categories Found</h3>
-                    <p style={{ marginBottom: '1.5rem' }}>
-                      Get started by adding your first category using the "Add New Category" tab.
-                    </p>
-                    <button
-                      onClick={() => setActiveTab('add')}
-                      style={{
-                        backgroundColor: colors.mediumBlue,
-                        color: 'white',
-                        border: 'none',
-                        padding: '0.8rem 1.5rem',
-                        borderRadius: '8px',
-                        cursor: 'pointer',
-                        fontSize: '0.9rem',
-                        fontWeight: '500'
-                      }}
-                    >
-                      Add First Category
-                    </button>
+                    {searchTerm ? (
+                      <>
+                        <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>🔍</div>
+                        <h3 style={{ color: colors.darkNavy, marginBottom: '1rem', fontSize: '1.3rem' }}>No Categories Found</h3>
+                        <p style={{ marginBottom: '1.5rem', fontSize: '1.1rem' }}>
+                          No categories match your search term "<strong>{searchTerm}</strong>"
+                        </p>
+                        <button
+                          onClick={() => setSearchTerm('')}
+                          style={{
+                            backgroundColor: colors.mediumBlue,
+                            color: 'white',
+                            border: 'none',
+                            padding: '0.8rem 1.5rem',
+                            borderRadius: '8px',
+                            cursor: 'pointer',
+                            fontSize: '0.9rem',
+                            fontWeight: '500'
+                          }}
+                        >
+                          🗑️ Clear Search
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>📂</div>
+                        <h3 style={{ color: colors.darkNavy, marginBottom: '1rem', fontSize: '1.3rem' }}>No Categories Found</h3>
+                        <p style={{ marginBottom: '1.5rem', fontSize: '1.1rem' }}>
+                          Get started by adding your first category to organize your business listings.
+                        </p>
+                        <button
+                          onClick={() => setActiveTab('add')}
+                          style={{
+                            backgroundColor: colors.mediumBlue,
+                            color: 'white',
+                            border: 'none',
+                            padding: '1rem 2rem',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            fontSize: '1rem',
+                            fontWeight: '600',
+                            boxShadow: '0 4px 12px rgba(0,123,255,0.3)',
+                            transition: 'all 0.2s ease'
+                          }}
+                          onMouseOver={(e) => {
+                            e.target.style.backgroundColor = '#0056b3';
+                            e.target.style.transform = 'translateY(-2px)';
+                          }}
+                          onMouseOut={(e) => {
+                            e.target.style.backgroundColor = colors.mediumBlue;
+                            e.target.style.transform = 'translateY(0)';
+                          }}
+                        >
+                          Add First Category
+                        </button>
+                      </>
+                    )}
                   </div>
                 ) : (
-                  <div style={{ display: 'grid', gap: '1rem' }}>
-                    {categoryData.map(category => (
+                  <div className={viewMode === 'grid' ? 'category-grid' : 'category-list'}>
+                    {filteredCategories.map(category => (
                       <div
                         key={category.id}
                         style={{
                           border: '2px solid #e0e0e0',
                           borderRadius: '12px',
-                          padding: '1.5rem',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '1.5rem',
+                          padding: viewMode === 'grid' ? '1.2rem' : '1rem',
                           backgroundColor: editingCategory === category.id ? '#f8f9ff' : 'white',
                           transition: 'all 0.2s ease',
-                          borderColor: editingCategory === category.id ? colors.mediumBlue : '#e0e0e0'
+                          borderColor: editingCategory === category.id ? colors.mediumBlue : '#e0e0e0',
+                          display: viewMode === 'list' ? 'flex' : 'block',
+                          alignItems: viewMode === 'list' ? 'center' : 'unset',
+                          gap: viewMode === 'list' ? '1.5rem' : 'unset',
+                          boxShadow: editingCategory === category.id ? '0 4px 15px rgba(0,123,255,0.1)' : 'none'
+                        }}
+                        onMouseOver={(e) => {
+                          if (editingCategory !== category.id) {
+                            e.currentTarget.style.boxShadow = '0 4px 15px rgba(0,0,0,0.1)';
+                          }
+                        }}
+                        onMouseOut={(e) => {
+                          if (editingCategory !== category.id) {
+                            e.currentTarget.style.boxShadow = 'none';
+                          }
                         }}
                       >
                         {/* Category Image */}
-                        <div style={{ flexShrink: 0 }}>
+                        <div style={{ 
+                          flexShrink: 0,
+                          width: viewMode === 'list' ? '80px' : '100%',
+                          height: viewMode === 'list' ? '80px' : '120px',
+                          marginBottom: viewMode === 'grid' ? '1rem' : 0,
+                          alignSelf: viewMode === 'list' ? 'flex-start' : 'unset'
+                        }}>
                           {(editingCategory === category.id ? (editCategoryImageUrl || category.icon) : category.icon) ? (
                             <img
                               src={editingCategory === category.id ? (editCategoryImageUrl || category.icon) : category.icon}
                               alt={category.name || 'Category'}
                               style={{
-                                width: '80px',
-                                height: '80px',
+                                width: '100%',
+                                height: '100%',
                                 objectFit: 'cover',
-                                borderRadius: '10px',
-                                border: '3px solid #e0e0e0',
+                                borderRadius: '12px',
+                                border: '3px solid #f0f0f0',
                                 boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
                               }}
                               onError={(e) => {
@@ -386,32 +561,35 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                           ) : null}
                           <div style={{
                             display: (editingCategory === category.id ? (editCategoryImageUrl || category.icon) : category.icon) ? 'none' : 'flex',
-                            width: '80px',
-                            height: '80px',
+                            width: '100%',
+                            height: '100%',
                             backgroundColor: '#f8f9fa',
                             border: '3px dashed #dee2e6',
-                            borderRadius: '10px',
+                            borderRadius: '12px',
                             alignItems: 'center',
                             justifyContent: 'center',
                             color: colors.mediumGray,
-                            fontSize: '1.5rem'
+                            fontSize: viewMode === 'grid' ? '3rem' : '2rem'
                           }}>
                             📷
                           </div>
                         </div>
 
                         {/* Category Info */}
-                        <div style={{ flex: 1 }}>
+                        <div style={{ 
+                          flex: viewMode === 'list' ? 1 : 'unset',
+                          minWidth: 0
+                        }}>
                           {editingCategory === category.id ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
                               {/* Edit Category Name */}
                               <div>
                                 <label style={{
                                   display: 'block',
-                                  marginBottom: '0.5rem',
+                                  marginBottom: '0.8rem',
                                   fontWeight: '600',
                                   color: colors.darkNavy,
-                                  fontSize: '0.9rem'
+                                  fontSize: '1rem'
                                 }}>
                                   Category Name *
                                 </label>
@@ -421,9 +599,9 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   onChange={(e) => setEditCategoryName(e.target.value)}
                                   style={{
                                     width: '100%',
-                                    padding: '0.8rem',
+                                    padding: '1rem',
                                     border: '2px solid #ddd',
-                                    borderRadius: '8px',
+                                    borderRadius: '10px',
                                     fontSize: '1rem',
                                     outline: 'none',
                                     transition: 'border-color 0.2s ease'
@@ -434,19 +612,17 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                 />
                               </div>
 
-                              {/* Edit Image Options */}
+                              {/* Edit Image URL */}
                               <div>
                                 <label style={{
                                   display: 'block',
-                                  marginBottom: '0.5rem',
+                                  marginBottom: '0.8rem',
                                   fontWeight: '600',
                                   color: colors.darkNavy,
-                                  fontSize: '0.9rem'
+                                  fontSize: '1rem'
                                 }}>
-                                  Category Image *
+                                  Category Image URL *
                                 </label>
-                                
-                                {/* Image URL Input */}
                                 <input
                                   type="url"
                                   value={editCategoryImageUrl}
@@ -455,11 +631,10 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   }}
                                   style={{
                                     width: '100%',
-                                    padding: '0.8rem',
+                                    padding: '1rem',
                                     border: '2px solid #ddd',
-                                    borderRadius: '8px',
-                                    fontSize: '0.9rem',
-                                    marginBottom: '0.5rem',
+                                    borderRadius: '10px',
+                                    fontSize: '1rem',
                                     outline: 'none',
                                     transition: 'all 0.2s ease'
                                   }}
@@ -474,40 +649,74 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                               <h4 style={{ 
                                 margin: '0 0 0.5rem 0', 
                                 color: colors.darkNavy,
-                                fontSize: '1.3rem',
-                                fontWeight: '600'
+                                fontSize: viewMode === 'grid' ? '1.1rem' : '1.2rem',
+                                fontWeight: '600',
+                                wordBreak: 'break-word'
                               }}>
                                 {category.name || 'Unknown Category'}
                               </h4>
-                              <p style={{ 
-                                margin: '0.3rem 0', 
-                                fontSize: '0.85rem', 
-                                color: colors.mediumGray,
-                                wordBreak: 'break-all',
-                                backgroundColor: '#f8f9fa',
-                                padding: '0.4rem 0.8rem',
-                                borderRadius: '6px'
+                              
+                              <div style={{ 
+                                display: 'flex', 
+                                flexDirection: viewMode === 'grid' ? 'column' : 'row',
+                                gap: viewMode === 'grid' ? '0.4rem' : '1rem',
+                                marginBottom: viewMode === 'grid' ? '0.8rem' : '0.6rem',
+                                flexWrap: 'wrap'
                               }}>
-                                🔗 {category.icon || 'No image URL'}
-                              </p>
-                              <p style={{ 
-                                margin: '0.3rem 0', 
-                                fontSize: '0.8rem', 
-                                color: colors.mediumGray,
-                                fontFamily: 'monospace',
-                                backgroundColor: '#f0f0f0',
-                                padding: '0.3rem 0.6rem',
-                                borderRadius: '4px',
-                                display: 'inline-block'
-                              }}>
-                                ID: {category.id}
-                              </p>
+                                <p style={{ 
+                                  margin: 0, 
+                                  fontSize: '0.85rem', 
+                                  color: colors.mediumGray,
+                                  backgroundColor: '#f8f9fa',
+                                  padding: '0.4rem 0.8rem',
+                                  borderRadius: '6px',
+                                  fontFamily: 'monospace',
+                                  display: 'inline-block'
+                                }}>
+                                  <span>id</span> {category.id}
+                                </p>
+                                {category.createdAt && (
+                                  <p style={{ 
+                                    margin: 0, 
+                                    fontSize: '0.85rem', 
+                                    color: colors.mediumGray,
+                                    backgroundColor: '#f8f9fa',
+                                    padding: '0.4rem 0.8rem',
+                                    borderRadius: '6px',
+                                    display: 'inline-block'
+                                  }}>
+                                    📅 {formatDate(category.createdAt)}
+                                  </p>
+                                )}
+                              </div>
+
+                              {viewMode === 'list' && (
+                                <p style={{ 
+                                  margin: '0.5rem 0', 
+                                  fontSize: '0.8rem', 
+                                  color: colors.mediumGray,
+                                  wordBreak: 'break-all',
+                                  backgroundColor: '#f0f0f0',
+                                  padding: '0.5rem 0.8rem',
+                                  borderRadius: '6px'
+                                }}>
+                                  🔗 {category.icon || 'No image URL'}
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>
 
                         {/* Action Buttons */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', flexShrink: 0 }}>
+                        <div style={{ 
+                          display: 'flex', 
+                          flexDirection: viewMode === 'grid' ? 'row' : 'row',
+                          gap: '0.8rem', 
+                          flexShrink: 0,
+                          justifyContent: viewMode === 'grid' ? 'center' : 'flex-end',
+                          marginTop: viewMode === 'grid' ? '0.8rem' : 0,
+                          alignSelf: viewMode === 'list' ? 'flex-start' : 'unset'
+                        }}>
                           {editingCategory === category.id ? (
                             <>
                               <button
@@ -517,16 +726,17 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   backgroundColor: (processingCategory) ? '#cccccc' : '#28a745',
                                   color: 'white',
                                   border: 'none',
-                                  padding: '0.8rem 1.2rem',
+                                  padding: '0.8rem 1.5rem',
                                   borderRadius: '8px',
                                   cursor: (processingCategory) ? 'not-allowed' : 'pointer',
                                   fontSize: '0.9rem',
-                                  fontWeight: '500',
+                                  fontWeight: '600',
                                   display: 'flex',
                                   alignItems: 'center',
                                   gap: '0.5rem',
-                                  minWidth: '120px',
-                                  justifyContent: 'center'
+                                  minWidth: '130px',
+                                  justifyContent: 'center',
+                                  transition: 'all 0.2s ease'
                                 }}
                               >
                                 {processingCategory ? (
@@ -543,7 +753,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   </>
                                 ) : (
                                   <>
-                                    ✅ Save
+                                    Save 
                                   </>
                                 )}
                               </button>
@@ -554,16 +764,17 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   backgroundColor: colors.mediumGray,
                                   color: 'white',
                                   border: 'none',
-                                  padding: '0.8rem 1.2rem',
+                                  padding: '0.8rem 1.5rem',
                                   borderRadius: '8px',
                                   cursor: processingCategory ? 'not-allowed' : 'pointer',
                                   fontSize: '0.9rem',
-                                  fontWeight: '500',
+                                  fontWeight: '600',
                                   opacity: processingCategory ? 0.6 : 1,
-                                  minWidth: '120px'
+                                  minWidth: '130px',
+                                  transition: 'all 0.2s ease'
                                 }}
                               >
-                                ❌ Cancel
+                                Cancel
                               </button>
                             </>
                           ) : (
@@ -579,9 +790,9 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   borderRadius: '8px',
                                   cursor: (processingCategory || editingCategory !== null) ? 'not-allowed' : 'pointer',
                                   fontSize: '0.9rem',
-                                  fontWeight: '500',
+                                  fontWeight: '600',
                                   opacity: (processingCategory || editingCategory !== null) ? 0.6 : 1,
-                                  minWidth: '120px',
+                                  minWidth: '100px',
                                   transition: 'all 0.2s ease'
                                 }}
                                 onMouseOver={(e) => {
@@ -595,7 +806,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   }
                                 }}
                               >
-                                ✏️ Edit
+                                Edit
                               </button>
                               <button
                                 onClick={() => handleDeleteCategory(category.id, category.name || 'Unknown')}
@@ -608,12 +819,12 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   borderRadius: '8px',
                                   cursor: (processingCategory || deletingCategoryId === category.id || editingCategory !== null) ? 'not-allowed' : 'pointer',
                                   fontSize: '0.9rem',
-                                  fontWeight: '500',
+                                  fontWeight: '600',
                                   opacity: (processingCategory || deletingCategoryId === category.id || editingCategory !== null) ? 0.6 : 1,
                                   display: 'flex',
                                   alignItems: 'center',
                                   gap: '0.5rem',
-                                  minWidth: '120px',
+                                  minWidth: '100px',
                                   justifyContent: 'center',
                                   transition: 'all 0.2s ease'
                                 }}
@@ -642,7 +853,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                                   </>
                                 ) : (
                                   <>
-                                    🗑️ Delete
+                                    Delete
                                   </>
                                 )}
                               </button>
@@ -662,24 +873,24 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '1rem',
-                  marginBottom: '1.5rem',
-                  padding: '1rem',
+                  marginBottom: '2rem',
+                  padding: '1.5rem',
                   backgroundColor: '#e3f2fd',
-                  borderRadius: '10px',
+                  borderRadius: '15px',
                   border: '2px solid #2196f3'
                 }}>
-                  <div style={{ fontSize: '2rem' }}>➕</div>
+                  
                   <div>
-                    <h3 style={{ color: colors.darkNavy, margin: '0 0 0.3rem 0' }}>
+                    <h3 style={{ color: colors.darkNavy, margin: '0 0 0.5rem 0', fontSize: '1.3rem' }}>
                       Add New Category
                     </h3>
-                    <p style={{ margin: 0, color: colors.mediumGray, fontSize: '0.9rem' }}>
-                      Create a new category with a name and image for your business listings.
+                    <p style={{ margin: 0, color: colors.mediumGray, fontSize: '1rem' }}>
+                      Create a new category with a name and image for organizing your business listings.
                     </p>
                   </div>
                 </div>
                 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
                   {/* Category Name Input */}
                   <div>
                     <label style={{
@@ -687,7 +898,7 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                       marginBottom: '0.8rem',
                       fontWeight: '600',
                       color: colors.darkNavy,
-                      fontSize: '1rem'
+                      fontSize: '1.1rem'
                     }}>
                       Category Name *
                     </label>
@@ -698,47 +909,50 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                       placeholder="Enter category name (e.g., Restaurants, Hotels, Services)"
                       style={{
                         width: '100%',
-                        padding: '1rem',
+                        padding: '1.2rem',
                         border: `2px solid ${colors.lightBlue}`,
-                        borderRadius: '10px',
-                        fontSize: '1rem',
+                        borderRadius: '12px',
+                        fontSize: '1.1rem',
                         outline: 'none',
-                        transition: 'border-color 0.2s ease'
+                        transition: 'border-color 0.2s ease',
+                        backgroundColor: '#fafbfc'
                       }}
-                      onFocus={(e) => e.target.style.borderColor = colors.mediumBlue}
-                      onBlur={(e) => e.target.style.borderColor = colors.lightBlue}
+                      onFocus={(e) => {
+                        e.target.style.borderColor = colors.mediumBlue;
+                        e.target.style.backgroundColor = '#ffffff';
+                      }}
+                      onBlur={(e) => {
+                        e.target.style.borderColor = colors.lightBlue;
+                        e.target.style.backgroundColor = '#fafbfc';
+                      }}
                     />
                   </div>
 
-                  {/* Image Upload Options */}
+                  {/* Image Upload Section */}
                   <div style={{
                     border: '3px dashed #007bff',
                     borderRadius: '15px',
-                    padding: '2rem',
+                    padding: '2.5rem',
                     backgroundColor: '#f8f9ff'
                   }}>
-                    <label style={{
-                      display: 'block',
-                      marginBottom: '1.5rem',
-                      fontWeight: '600',
-                      color: colors.darkNavy,
-                      fontSize: '1rem',
-                      textAlign: 'center'
-                    }}>
-                      Category Image *
-                    </label>
+                    <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
+                      <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>🖼️</div>
+                      <label style={{
+                        display: 'block',
+                        marginBottom: '0.5rem',
+                        fontWeight: '600',
+                        color: colors.darkNavy,
+                        fontSize: '1.1rem'
+                      }}>
+                        Category Image *
+                      </label>
+                      <p style={{ margin: 0, color: colors.mediumGray, fontSize: '0.95rem' }}>
+                        Provide a high-quality image URL for your category
+                      </p>
+                    </div>
 
                     {/* Image URL Input */}
                     <div style={{ marginBottom: '1.5rem' }}>
-                      <label style={{
-                        display: 'block',
-                        marginBottom: '0.8rem',
-                        fontSize: '0.95rem',
-                        color: colors.mediumGray,
-                        fontWeight: '500'
-                      }}>
-                        🔗 Image URL
-                      </label>
                       <input
                         type="url"
                         value={newCategoryImageUrl}
@@ -748,16 +962,37 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                         placeholder="https://example.com/category-image.jpg"
                         style={{
                           width: '100%',
-                          padding: '1rem',
+                          padding: '1.2rem',
                           border: `2px solid ${colors.lightBlue}`,
-                          borderRadius: '10px',
-                          fontSize: '0.95rem',
+                          borderRadius: '12px',
+                          fontSize: '1rem',
                           outline: 'none',
-                          transition: 'all 0.2s ease'
+                          transition: 'all 0.2s ease',
+                          backgroundColor: '#ffffff'
                         }}
                         onFocus={(e) => e.target.style.borderColor = colors.mediumBlue}
                         onBlur={(e) => e.target.style.borderColor = colors.lightBlue}
                       />
+                    </div>
+
+                    {/* Image Requirements */}
+                    <div style={{
+                      backgroundColor: '#fff3cd',
+                      border: '1px solid #ffeaa7',
+                      borderRadius: '8px',
+                      padding: '1rem',
+                      fontSize: '0.9rem',
+                      color: '#856404'
+                    }}>
+                      <p style={{ margin: '0 0 0.5rem 0', fontWeight: '600' }}>
+                        📋 Image Requirements:
+                      </p>
+                      <ul style={{ margin: 0, paddingLeft: '1.5rem' }}>
+                        <li>Use a publicly accessible image URL</li>
+                        <li>Recommended formats: JPG, PNG, WebP</li>
+                        <li>Recommended size: 300x300px or larger</li>
+                        <li>Image should be relevant to the category</li>
+                      </ul>
                     </div>
                   </div>
 
@@ -766,45 +1001,63 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                     <div style={{
                       border: '2px solid #28a745',
                       borderRadius: '15px',
-                      padding: '1.5rem',
+                      padding: '2rem',
                       backgroundColor: '#f8fff9'
                     }}>
                       <h4 style={{ 
                         color: '#28a745', 
-                        margin: '0 0 1rem 0',
+                        margin: '0 0 1.5rem 0',
                         textAlign: 'center',
-                        fontSize: '1.1rem',
+                        fontSize: '1.2rem',
                         fontWeight: '600'
                       }}>
-                        👀 Preview
+                        Preview
                       </h4>
                       <div style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '1rem',
-                        justifyContent: 'center'
+                        gap: '1.5rem',
+                        justifyContent: 'center',
+                        padding: '1rem',
+                        backgroundColor: 'white',
+                        borderRadius: '12px',
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
                       }}>
                         <img
                           src={newCategoryImageUrl}
                           alt="Category Preview"
                           style={{
-                            width: '60px',
-                            height: '60px',
+                            width: '80px',
+                            height: '80px',
                             objectFit: 'cover',
-                            borderRadius: '10px',
-                            border: '2px solid #28a745'
+                            borderRadius: '12px',
+                            border: '3px solid #28a745'
                           }}
                           onError={(e) => {
                             e.target.style.display = 'none';
-                            e.target.nextSibling.style.display = 'block';
+                            e.target.nextSibling.style.display = 'flex';
                           }}
                         />
-                        <div style={{ display: 'none', color: '#dc3545', fontSize: '0.9rem' }}>
-                          ❌ Image failed to load
+                        <div style={{ 
+                          display: 'none', 
+                          width: '80px', 
+                          height: '80px', 
+                          backgroundColor: '#f8d7da', 
+                          border: '3px solid #dc3545', 
+                          borderRadius: '12px',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: '#dc3545',
+                          fontSize: '1.5rem'
+                        }}>
+                          ❌
                         </div>
                         <div>
-                          <p style={{ margin: 0, fontWeight: '600', color: colors.darkNavy }}>
+                          <p style={{ margin: '0 0 0.3rem 0', fontWeight: '700', color: colors.darkNavy, fontSize: '1.2rem' }}>
                             {newCategoryName}
+                          </p>
+                          <p style={{ margin: 0, color: colors.mediumGray, fontSize: '0.9rem' }}>
+                            This is how your category will appear
                           </p>
                         </div>
                       </div>
@@ -812,46 +1065,54 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                   )}
 
                   {/* Add Category Button */}
-                  <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
+                  <div style={{ textAlign: 'center', marginTop: '1rem' }}>
                     <button
                       onClick={handleAddCategory}
                       disabled={processingCategory || !newCategoryName.trim() || !newCategoryImageUrl.trim()}
                       style={{
-                        backgroundColor: (processingCategory) ? '#cccccc' : '#28a745',
+                        backgroundColor: (!newCategoryName.trim() || !newCategoryImageUrl.trim()) 
+                          ? '#cccccc' 
+                          : processingCategory 
+                            ? '#cccccc' 
+                            : '#28a745',
                         color: 'white',
                         border: 'none',
-                        padding: '1.2rem 3rem',
+                        padding: '1.5rem 3.5rem',
                         borderRadius: '15px',
-                        cursor: (processingCategory) ? 'not-allowed' : 'pointer',
-                        fontSize: '1.1rem',
-                        fontWeight: '600',
+                        cursor: (processingCategory || !newCategoryName.trim() || !newCategoryImageUrl.trim()) ? 'not-allowed' : 'pointer',
+                        fontSize: '1.2rem',
+                        fontWeight: '700',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '0.8rem',
+                        gap: '1rem',
                         margin: '0 auto',
-                        minWidth: '200px',
+                        minWidth: '250px',
                         justifyContent: 'center',
                         transition: 'all 0.2s ease',
-                        boxShadow: (processingCategory) ? 'none' : '0 4px 12px rgba(40, 167, 69, 0.3)'
+                        boxShadow: (!processingCategory && newCategoryName.trim() && newCategoryImageUrl.trim()) 
+                          ? '0 6px 20px rgba(40, 167, 69, 0.4)' 
+                          : 'none'
                       }}
                       onMouseOver={(e) => {
-                        if (!processingCategory) {
+                        if (!processingCategory && newCategoryName.trim() && newCategoryImageUrl.trim()) {
                           e.target.style.backgroundColor = '#218838';
-                          e.target.style.transform = 'translateY(-2px)';
+                          e.target.style.transform = 'translateY(-3px)';
+                          e.target.style.boxShadow = '0 8px 25px rgba(40, 167, 69, 0.5)';
                         }
                       }}
                       onMouseOut={(e) => {
-                        if (!processingCategory) {
+                        if (!processingCategory && newCategoryName.trim() && newCategoryImageUrl.trim()) {
                           e.target.style.backgroundColor = '#28a745';
                           e.target.style.transform = 'translateY(0)';
+                          e.target.style.boxShadow = '0 6px 20px rgba(40, 167, 69, 0.4)';
                         }
                       }}
                     >
                       {processingCategory ? (
                         <>
                           <div style={{ 
-                            width: '20px',
-                            height: '20px',
+                            width: '24px',
+                            height: '24px',
                             border: '3px solid #ffffff',
                             borderTop: '3px solid transparent',
                             borderRadius: '50%',
@@ -861,29 +1122,11 @@ const CategoryManagement = ({ isOpen, onClose }) => {
                         </>
                       ) : (
                         <>
-                          ➕ Add Category
+                          
+                          Add Category
                         </>
                       )}
                     </button>
-                    
-                    {/* Requirements Note */}
-                    <div style={{
-                      marginTop: '1rem',
-                      padding: '1rem',
-                      backgroundColor: '#fff3cd',
-                      border: '1px solid #ffeaa7',
-                      borderRadius: '8px',
-                      fontSize: '0.9rem',
-                      color: '#856404'
-                    }}>
-                      <p style={{ margin: 0, fontWeight: '500' }}>
-                        📋 Requirements:
-                      </p>
-                      <ul style={{ margin: '0.5rem 0 0 1rem', paddingLeft: '1rem' }}>
-                        <li>Category name is required</li>
-                        <li>Image URL is required</li>
-                      </ul>
-                    </div>
                   </div>
                 </div>
               </div>

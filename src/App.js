@@ -8,6 +8,7 @@ import AddBusinessRequest from './pages/Admin/AddBusinessRequest';
 import AllBusinesses from './pages/Admin/AllBusinesses';
 import UpdateBusinessRequest from './pages/Admin/UpdateBusinessRequest';
 import RemoveBusinessRequest from './pages/Admin/RemoveBusinessRequest';
+import BackendManagement from './pages/Admin/Backend_Management'
 import './index.css';
 
 function App() {
@@ -25,6 +26,7 @@ function App() {
           <Route path="/admin/all-businesses" element={<AllBusinesses />} />
           <Route path="/admin/update-business-requests" element={<UpdateBusinessRequest />} />
           <Route path="/admin/remove-business-requests" element={<RemoveBusinessRequest />} />
+          <Route path="/admin/backend-management" element={<BackendManagement />} />
         </Routes>
         <Footer />
       </div>
