@@ -200,7 +200,7 @@ const SystemOverview = ({ stats, themeColors }) => {
             position: 'relative',
             zIndex: 2
           }}>
-            Real-time business management statistics
+            Real-time Business Management Statistics
           </p>
         </div>
 

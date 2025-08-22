@@ -574,7 +574,7 @@ const Admin = () => {
               opacity: 0.8,
               fontWeight: '500'
             }}>
-              Manage business requests, approvals, and view comprehensive system analytics
+              Manage Business Requests, Approvals, and View Comprehensive System Analytics
             </p>
             
             {lastUpdated && (
@@ -633,7 +633,7 @@ const Admin = () => {
             <AdminCard
               title="New Business Requests"
               count={stats.pendingRequests}
-              description="Review and approve new business submissions from users"
+              description="Review and Approve New Business Submissions from Users"
               colorType="tertiary"
               onClick={() => navigate('/admin/add-business-requests')}
               badge={stats.pendingRequests > 0 ? { text: 'Action Required', color: '#dc3545' } : null}
@@ -642,7 +642,7 @@ const Admin = () => {
             <AdminCard
               title="Update Requests"
               count={stats.updateRequests}
-              description="Handle business information update requests from owners"
+              description="Handle Business Information Update Requests from Owners"
               colorType="warning"
               onClick={() => navigate('/admin/update-business-requests')}
               badge={stats.updateRequests > 0 ? { text: 'Action Required', color: '#dc3545' } : null}
@@ -651,7 +651,7 @@ const Admin = () => {
             <AdminCard
               title="Removal Requests"
               count={stats.removalRequests}
-              description="Review and process business removal requests"
+              description="Review and Process Business Removal Requests"
               colorType="danger"
               onClick={() => navigate('/admin/remove-business-requests')}
               badge={stats.removalRequests > 0 ? { text: 'Action Required', color: '#dc3545' } : null}
@@ -660,7 +660,7 @@ const Admin = () => {
             <AdminCard
               title="All Businesses"
               count={stats.totalBusinesses}
-              description="View and manage all businesses in the system database"
+              description="View and Manage all Businesses in the System Database"
               colorType="success"
               onClick={() => navigate('/admin/all-businesses')}
             />
