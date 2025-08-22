@@ -266,25 +266,7 @@ const BusinessCard = ({ business, index, viewMode, deletingBusinessId, handleDel
                     e.target.style.display = 'none';
                     e.target.nextSibling.style.display = 'flex';
                   }}
-                />
-                
-                {/* Click to enlarge hint */}
-                <div style={{
-                  position: 'absolute',
-                  bottom: '4px',
-                  right: '4px',
-                  backgroundColor: 'rgba(0,0,0,0.7)',
-                  color: 'white',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  fontSize: '0.7rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '2px',
-                  opacity: 0.8
-                }}>
-                  🔍
-                </div>
+                />       
                 
                 <div style={{
                   display: 'none',
